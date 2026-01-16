@@ -23,10 +23,12 @@
 
 | Agent | 职责 |
 |-------|------|
-| `security-reviewer` | SQL注入、XSS、硬编码密钥、OWASP Top 10 |
-| `performance-reviewer` | N+1查询、内存泄漏、算法复杂度 |
-| `quality-reviewer` | SOLID原则、DRY违规、代码复杂度 |
-| `bug-detector` | 逻辑错误、边界条件、空指针 |
+| `security-reviewer` | 注入漏洞、认证授权、敏感数据泄露、OWASP Top 10、加密问题 |
+| `performance-reviewer` | 数据库性能、内存泄漏、算法复杂度、异步问题、缓存优化 |
+| `quality-reviewer` | SOLID原则、DRY违规、代码复杂度、错误处理、类型安全 |
+| `bug-detector` | 逻辑错误、边界条件、空值处理、异步Bug、资源泄漏 |
+
+> 所有 Agent 使用置信度过滤（≥80%），减少误报噪音。
 
 ## 安装
 
@@ -101,11 +103,23 @@ codereview pr --aspects security
 # 安全 + Bug 检测
 codereview pr --aspects security,bugs
 
-# JSON 格式输出
-codereview pr --format json
+# 英文输出
+codereview pr --lang en
 
-# 保存到文件
-codereview pr --format markdown --output review.md
+# 详细进度显示
+codereview pr --verbose
+
+# 终端显示 + 保存到 Markdown
+codereview pr -s review.md
+
+# 终端显示 + 保存到 JSON
+codereview pr -s review.json
+
+# 仅保存到文件（不显示终端）
+codereview pr -o review.json -f json
+
+# 查看版本
+codereview --version
 ```
 
 ### 参数说明
@@ -113,9 +127,13 @@ codereview pr --format markdown --output review.md
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
 | `-f, --format` | 输出格式：json/markdown/terminal | terminal |
-| `-o, --output` | 输出文件路径 | stdout |
+| `-o, --output` | 仅输出到文件（不显示终端） | - |
+| `-s, --save` | 终端显示 + 同时保存到文件 | - |
 | `-b, --base` | PR 对比分支 | main |
 | `-a, --aspects` | 评审维度（逗号分隔） | 全部 |
+| `-l, --lang` | 输出语言：zh/en | zh |
+| `-v, --verbose` | 显示详细进度 | false |
+| `-V, --version` | 显示版本号 | - |
 
 ### 评审维度
 
@@ -207,7 +225,9 @@ steps:
 Code Review Report
 Score: 75/100
 
-Summary: Found 3 issues across security and performance...
+Summary:
+在 src/ 目录中发现了多个安全和质量问题。最关键的是权限绕过配置和命令注入风险。
+代码整体结构良好，但存在类型安全、错误处理和代码重复等问题需要改进。
 
 Issues (3):
   [CRITICAL] [security] src/auth.ts:45
@@ -227,7 +247,7 @@ Issues (3):
 
 ```json
 {
-  "summary": "Found 3 issues...",
+  "summary": "在 src/ 目录中发现了多个安全和质量问题...",
   "issues": [
     {
       "severity": "CRITICAL",
@@ -235,10 +255,12 @@ Issues (3):
       "file": "src/auth.ts",
       "line": 45,
       "description": "SQL injection vulnerability",
-      "suggestion": "Use parameterized queries"
+      "suggestion": "Use parameterized queries",
+      "confidence": 95
     }
   ],
   "score": 75,
+  "duration": 45200,
   "byAgent": {
     "security-reviewer": { "issues": [...] },
     "performance-reviewer": { "issues": [...] }

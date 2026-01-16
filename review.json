@@ -1,0 +1,282 @@
+{
+  "summary": "本次PR主要增强了代码审查系统的功能，包括改进的agent提示词、新增统计信息展示、版本管理等。共发现25个问题：8个高危、12个中危、5个低危。主要问题集中在安全漏洞（路径遍历、权限绕过）、性能优化（重复遍历、同步I/O）、代码质量（职责过多、错误处理缺失）和逻辑错误（输出格式不一致）方面。",
+  "score": 62,
+  "issues": [
+    {
+      "severity": "HIGH",
+      "category": "路径遍历漏洞",
+      "file": "src/cli.ts",
+      "line": 191,
+      "description": "用户提供的文件路径未经验证直接用于 writeFileSync，可能导致路径遍历攻击。攻击者可通过 --output 参数写入任意路径，如 '../../../etc/passwd'",
+      "suggestion": "在写入文件前验证路径：1) 使用 path.resolve() 规范化路径；2) 检查规范化后的路径是否在允许的工作目录内；3) 拒绝包含 '..' 的路径",
+      "confidence": 95
+    },
+    {
+      "severity": "HIGH",
+      "category": "路径遍历漏洞",
+      "file": "src/cli.ts",
+      "line": 200,
+      "description": "同样的路径遍历问题存在于 --save 参数处理中，未验证用户输入的文件路径",
+      "suggestion": "应用与 --output 相同的路径验证逻辑",
+      "confidence": 95
+    },
+    {
+      "severity": "HIGH",
+      "category": "命令注入风险",
+      "file": "src/cli.ts",
+      "line": 119,
+      "description": "用户提供的文件路径通过 args.join(' ') 直接拼接，这些路径会传递给 sub-agents 的 Bash 工具。如果文件名包含特殊字符（如 '; rm -rf /'），可能在后续处理中被执行",
+      "suggestion": "1) 验证文件路径格式，拒绝包含特殊字符的路径；2) 使用数组而非字符串拼接传递文件列表；3) 在传递给 Bash 工具前对路径进行转义",
+      "confidence": 85
+    },
+    {
+      "severity": "HIGH",
+      "category": "同步I/O阻塞",
+      "file": "src/cli.ts",
+      "line": 15,
+      "description": "每次 CLI 启动时同步读取 package.json 文件，会阻塞事件循环，影响启动性能。如果文件不存在会导致整个模块加载失败",
+      "suggestion": "将 package.json 的版本号在构建时注入，或使用 import 语句导入：import pkg from '../package.json' assert { type: 'json' }",
+      "confidence": 90
+    },
+    {
+      "severity": "HIGH",
+      "category": "错误处理缺失",
+      "file": "src/cli.ts",
+      "line": 191,
+      "description": "writeFileSync 调用缺少错误处理。如果文件路径无效、权限不足或磁盘空间不足，会导致未捕获的异常",
+      "suggestion": "添加 try-catch 包裹文件写入操作：try { writeFileSync(...); } catch (e) { console.error(`Failed to write to ${values.output}: ${e.message}`); process.exit(1); }",
+      "confidence": 95
+    },
+    {
+      "severity": "HIGH",
+      "category": "逻辑错误",
+      "file": "src/cli.ts",
+      "line": 195,
+      "description": "当不使用 -o 参数时，代码总是使用 toTerminal(result) 输出，忽略了用户通过 --format 参数指定的格式。导致 --format json 不生效",
+      "suggestion": "在 else 分支中应该使用已经生成的 output 变量：console.log(output);",
+      "confidence": 95
+    },
+    {
+      "severity": "HIGH",
+      "category": "错误处理不当",
+      "file": "src/orchestrator.ts",
+      "line": 200,
+      "description": "JSON 解析失败后仅记录警告，返回包含原始文本的 fallback 结果，可能导致用户误以为评审成功但实际失败",
+      "suggestion": "在所有解析方法失败后抛出异常：throw new Error('Failed to parse review result. The orchestrator may not have returned valid JSON.')",
+      "confidence": 85
+    },
+    {
+      "severity": "HIGH",
+      "category": "重复数组遍历",
+      "file": "src/cli.ts",
+      "line": 150,
+      "description": "统计信息计算时对 result.issues 数组进行了 4 次完整遍历（filter 操作），时间复杂度为 O(4n)，存在性能问题和代码重复",
+      "suggestion": "使用单次遍历的 reduce 方法：const stats = result.issues.reduce((acc, i) => { const sev = i.severity?.toUpperCase(); if (sev) acc[sev.toLowerCase()]++; return acc; }, { critical: 0, high: 0, medium: 0, low: 0 })",
+      "confidence": 95
+    },
+    {
+      "severity": "MEDIUM",
+      "category": "不安全的权限配置",
+      "file": "src/orchestrator.ts",
+      "line": 133,
+      "description": "使用 allowDangerouslySkipPermissions: true 完全绕过权限检查。这允许 AI agents 执行任意文件操作和命令，包括读取敏感文件、修改系统文件等",
+      "suggestion": "1) 移除 allowDangerouslySkipPermissions；2) 使用 'permissive' 或 'strict' 模式；3) 明确定义允许的工具和操作范围；4) 实现工具调用的审计日志",
+      "confidence": 90
+    },
+    {
+      "severity": "MEDIUM",
+      "category": "敏感信息泄露",
+      "file": "src/cli.ts",
+      "line": 208,
+      "description": "在 verbose 模式下，错误堆栈信息会完整输出到 stderr。堆栈信息可能包含敏感路径、环境变量、API密钥等信息",
+      "suggestion": "在生产环境中过滤堆栈信息中的敏感数据，仅在开发环境或明确的调试模式下输出完整堆栈",
+      "confidence": 82
+    },
+    {
+      "severity": "MEDIUM",
+      "category": "输入验证不足",
+      "file": "src/cli.ts",
+      "line": 178,
+      "description": "format 参数虽有默认值，但未严格验证用户输入。如果用户提供非预期的 format 值，会回退到 toTerminal，这种隐式处理可能导致安全问题",
+      "suggestion": "显式验证 format 参数，仅接受 'json'、'markdown'、'terminal' 三个值，对无效输入抛出错误",
+      "confidence": 80
+    },
+    {
+      "severity": "MEDIUM",
+      "category": "资源耗尽风险",
+      "file": "src/orchestrator.ts",
+      "line": 138,
+      "description": "MAX_REVIEW_TURNS 设置为 30，但没有对单次操作的时间或资源消耗进行限制。恶意用户可能通过提交大量文件导致长时间运行",
+      "suggestion": "1) 添加总执行时间限制（timeout）；2) 限制可审查的文件数量和大小；3) 实现请求速率限制",
+      "confidence": 82
+    },
+    {
+      "severity": "MEDIUM",
+      "category": "字符串拼接性能",
+      "file": "src/orchestrator.ts",
+      "line": 172,
+      "description": "在消息处理循环中使用字符串拼接（resultText += block.text）。在大量文本输出的情况下会导致多次内存分配和复制",
+      "suggestion": "使用数组收集文本片段，最后用 join 合并：const textParts = []; ... textParts.push(block.text); ... resultText = textParts.join('')",
+      "confidence": 88
+    },
+    {
+      "severity": "MEDIUM",
+      "category": "单一职责违反",
+      "file": "src/cli.ts",
+      "line": 142,
+      "description": "CLI 主函数承担了过多职责：参数解析、业务逻辑执行、统计计算、格式化输出、文件写入。函数长度超过 70 行",
+      "suggestion": "将统计计算、输出处理等逻辑提取为独立函数：calculateStatistics(result)、handleOutput(result, values)、displayStatistics(stats, result)",
+      "confidence": 90
+    },
+    {
+      "severity": "MEDIUM",
+      "category": "类型安全问题",
+      "file": "src/orchestrator.ts",
+      "line": 148,
+      "description": "使用类型断言绕过类型检查。message 对象被强制转换为包含 subtype 和 agent_name 的类型，但这些属性可能不存在",
+      "suggestion": "使用类型守卫函数进行安全的类型检查：function isAgentMessage(msg: any): msg is { subtype: string; agent_name: string } { return 'subtype' in msg && 'agent_name' in msg; }",
+      "confidence": 90
+    },
+    {
+      "severity": "MEDIUM",
+      "category": "DRY违反",
+      "file": "src/agents.ts",
+      "line": 13,
+      "description": "CONFIDENCE_FILTER 和 OUTPUT_FORMAT 常量在每个 agent 的 prompt 中重复拼接。四个 agent 都使用相同的模板字符串拼接方式",
+      "suggestion": "创建 prompt 构建函数避免重复：const buildPrompt = (role: string, analyzeFor: string) => `You are a ${role}.\\n\\nANALYZE FOR:\\n${analyzeFor}\\n\\n${CONFIDENCE_FILTER}\\n\\n${OUTPUT_FORMAT}`",
+      "confidence": 88
+    },
+    {
+      "severity": "MEDIUM",
+      "category": "边界问题",
+      "file": "src/cli.ts",
+      "line": 85,
+      "description": "当 values.aspects 为空字符串时（例如 --aspects \"\"），split(\",\") 会返回 [\"\"]，最终 aspects 会是空数组而不是 undefined，与不传参数的行为不一致",
+      "suggestion": "在 split 之前检查是否为空：values.aspects?.trim() ? values.aspects.split(\",\")... : undefined",
+      "confidence": 85
+    },
+    {
+      "severity": "MEDIUM",
+      "category": "类型安全问题",
+      "file": "src/cli.ts",
+      "line": 151,
+      "description": "使用可选链 i.severity?.toUpperCase() 进行比较，但 Issue 接口中 severity 是必需字段。这种不一致表明可能存在运行时 severity 为 undefined 的情况",
+      "suggestion": "检查实际返回的 issues 数据，如果 severity 确实可能为空，应该更新 Issue 接口将 severity 改为可选字段",
+      "confidence": 82
+    },
+    {
+      "severity": "MEDIUM",
+      "category": "架构问题",
+      "file": "src/cli.ts",
+      "line": 15,
+      "description": "在模块顶层同步读取 package.json 文件。如果文件不存在或读取失败，会导致整个模块加载失败，即使用户只是想查看帮助信息",
+      "suggestion": "延迟加载版本信息或添加错误处理：const getVersion = () => { try { return JSON.parse(readFileSync(...)).version; } catch { return 'unknown'; } }",
+      "confidence": 88
+    },
+    {
+      "severity": "MEDIUM",
+      "category": "不必要的计算",
+      "file": "src/cli.ts",
+      "line": 195,
+      "description": "当没有指定 --output 参数时，代码先调用 formatter(result) 生成输出，然后又调用 toTerminal(result)。如果 formatter 已经是 toTerminal，则会重复计算",
+      "suggestion": "优化逻辑，避免重复格式化。如果没有 --output，直接使用 toTerminal；如果有 --output，使用指定的 formatter",
+      "confidence": 85
+    },
+    {
+      "severity": "LOW",
+      "category": "信息泄露",
+      "file": "src/orchestrator.ts",
+      "line": 174,
+      "description": "verbose 模式下会输出 AI 响应的前 100 个字符。这可能泄露正在分析的代码片段或敏感信息",
+      "suggestion": "在 verbose 输出中过滤敏感内容，提供更细粒度的日志级别控制",
+      "confidence": 80
+    },
+    {
+      "severity": "LOW",
+      "category": "代码复杂度",
+      "file": "src/cli.ts",
+      "line": 189,
+      "description": "输出逻辑存在嵌套条件判断（if-else 嵌套 if），降低了代码可读性。output 和 save 参数的处理逻辑不够清晰",
+      "suggestion": "使用提前返回模式简化逻辑：if (values.output) { writeToFile(values.output, output); return; } showTerminal(result); if (values.save) saveToFile(values.save, result);",
+      "confidence": 80
+    },
+    {
+      "severity": "LOW",
+      "category": "边界问题",
+      "file": "src/orchestrator.ts",
+      "line": 207,
+      "description": "使用 text.indexOf(\"{\") 和 text.lastIndexOf(\"}\") 来提取 JSON，这种方法在文本中包含多个独立 JSON 对象或嵌套大括号时可能提取错误的内容",
+      "suggestion": "使用更健壮的 JSON 提取方法，例如从第一个 { 开始尝试递增解析，或使用正则表达式匹配完整的 JSON 对象结构",
+      "confidence": 80
+    },
+    {
+      "severity": "LOW",
+      "category": "命名规范",
+      "file": "src/cli.ts",
+      "line": 14,
+      "description": "__dirname 变量名使用了 CommonJS 风格的命名，但这是 ES Module 环境。虽然功能正确，但命名容易引起混淆",
+      "suggestion": "使用更明确的命名：const moduleDir = dirname(fileURLToPath(import.meta.url))",
+      "confidence": 80
+    },
+    {
+      "severity": "LOW",
+      "category": "状态问题",
+      "file": "src/orchestrator.ts",
+      "line": 144,
+      "description": "创建了 agentStatus 对象来跟踪 agent 状态，但这个状态只用于日志输出，从未被读取或用于控制流程",
+      "suggestion": "要么完善状态跟踪逻辑（添加错误处理和状态更新），要么如果不需要状态跟踪则移除这段代码以减少复杂度",
+      "confidence": 80
+    }
+  ],
+  "byAgent": {
+    "security-reviewer": {
+      "issues": [
+        "路径遍历漏洞 (HIGH) x2",
+        "命令注入风险 (HIGH)",
+        "不安全的权限配置 (MEDIUM)",
+        "敏感信息泄露 (MEDIUM)",
+        "输入验证不足 (MEDIUM)",
+        "资源耗尽风险 (MEDIUM)",
+        "信息泄露 (LOW)"
+      ],
+      "count": 8
+    },
+    "performance-reviewer": {
+      "issues": [
+        "同步I/O阻塞 (HIGH)",
+        "重复数组遍历 (MEDIUM)",
+        "字符串拼接性能 (MEDIUM)",
+        "不必要的计算 (MEDIUM)",
+        "缓存机会 (MEDIUM)",
+        "低效算法 (LOW)",
+        "内存优化 (LOW)"
+      ],
+      "count": 7
+    },
+    "quality-reviewer": {
+      "issues": [
+        "错误处理缺失 (HIGH)",
+        "错误处理不当 (HIGH)",
+        "单一职责违反 (MEDIUM)",
+        "类型安全问题 (MEDIUM) x2",
+        "DRY违反 (MEDIUM) x2",
+        "架构问题 (MEDIUM)",
+        "代码复杂度 (LOW) x2",
+        "命名规范 (LOW)"
+      ],
+      "count": 12
+    },
+    "bug-detector": {
+      "issues": [
+        "逻辑错误 (HIGH)",
+        "边界问题 (MEDIUM)",
+        "资源泄漏 (MEDIUM)",
+        "类型安全 (MEDIUM)",
+        "边界问题 (LOW)",
+        "状态问题 (LOW)"
+      ],
+      "count": 6
+    }
+  },
+  "duration": 346880
+}

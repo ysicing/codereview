@@ -16,6 +16,7 @@ export interface ReviewResult {
   issues: Issue[];
   score: number;
   byAgent: Record<string, AgentResult>;
+  duration?: number; // execution time in ms
 }
 
 export interface Issue {
@@ -25,6 +26,8 @@ export interface Issue {
   line?: number;
   description: string;
   suggestion?: string;
+  agent?: string; // which agent detected this issue
+  confidence?: number;
 }
 
 export interface AgentResult {
@@ -33,6 +36,11 @@ export interface AgentResult {
   raw: string;
 }
 
+// Constants
+const MAX_REVIEW_TURNS = 30;
+const FALLBACK_SUMMARY_LENGTH = 500;
+const FALLBACK_SCORE = 0;
+
 const ORCHESTRATOR_PROMPT = `You are a code review orchestrator. Your job is to:
 
 1. Analyze the review request
@@ -40,10 +48,13 @@ const ORCHESTRATOR_PROMPT = `You are a code review orchestrator. Your job is to:
 3. Aggregate and deduplicate results
 4. Provide a final summary with overall score (0-100)
 
+IMPORTANT: Launch ALL sub-agents in PARALLEL by making multiple Task tool calls in a SINGLE response.
+Do NOT wait for one agent to complete before launching the next.
+
 For each review:
 1. First understand what needs to be reviewed (PR diff, files, or directory)
-2. Launch appropriate sub-agents using the Task tool
-3. Collect their findings
+2. Launch ALL appropriate sub-agents simultaneously using multiple Task tool calls in ONE message
+3. Wait for all agents to complete and collect their findings
 4. Deduplicate similar issues
 5. Calculate overall score based on issue severity
 6. Return structured JSON result
@@ -56,11 +67,18 @@ Output format:
   "byAgent": {...}
 }`;
 
+export interface ReviewOptions {
+  cwd?: string;
+  lang?: "zh" | "en";
+  verbose?: boolean;
+}
+
 export async function runReview(
   request: ReviewRequest,
-  cwd?: string,
-  lang: "zh" | "en" = "zh"
+  options: ReviewOptions = {}
 ): Promise<ReviewResult> {
+  const { cwd, lang = "zh", verbose = false } = options;
+  const startTime = Date.now();
   const aspects = request.aspects ?? ["security", "performance", "quality", "bugs"];
   const workingDir = cwd ?? process.cwd();
 
@@ -102,10 +120,10 @@ export async function runReview(
 
 ${langPrompt}
 
-Use the following sub-agents to perform the review:
+Launch ALL of the following sub-agents IN PARALLEL (multiple Task tool calls in one response):
 ${aspects.map(a => `- ${agentMap[a]}`).join("\n")}
 
-Launch all agents, then aggregate results into JSON format.`;
+After all agents complete, aggregate results into JSON format.`;
 
   let resultText = "";
 
@@ -118,7 +136,7 @@ Launch all agents, then aggregate results into JSON format.`;
       allowDangerouslySkipPermissions: true,
       cwd: workingDir,
       agents: activeAgents,
-      maxTurns: 30,
+      maxTurns: MAX_REVIEW_TURNS,
       stderr: (data: string) => process.stderr.write(data),
     },
   });
@@ -154,6 +172,9 @@ Launch all agents, then aggregate results into JSON format.`;
           }
           if (block.type === "text" && "text" in block) {
             resultText += block.text;
+            if (verbose) {
+              console.error(`  [verbose] Text: ${block.text.slice(0, 100)}...`);
+            }
           }
         }
       } else if (typeof content === "string") {
@@ -162,11 +183,14 @@ Launch all agents, then aggregate results into JSON format.`;
     }
 
     if (message.type === "result") {
-      console.error("  ✓ Review completed");
+      const duration = Date.now() - startTime;
+      console.error(`  ✓ Review completed in ${(duration / 1000).toFixed(1)}s`);
     }
   }
 
-  return parseResult(resultText);
+  const result = parseResult(resultText);
+  result.duration = Date.now() - startTime;
+  return result;
 }
 
 function parseResult(text: string): ReviewResult {
@@ -175,8 +199,8 @@ function parseResult(text: string): ReviewResult {
   if (jsonMatch) {
     try {
       return JSON.parse(jsonMatch[1]);
-    } catch {
-      // Fall through
+    } catch (e) {
+      console.error("Warning: Failed to parse JSON from code block:", (e as Error).message);
     }
   }
 
@@ -187,15 +211,16 @@ function parseResult(text: string): ReviewResult {
     if (jsonStart !== -1 && jsonEnd !== -1) {
       return JSON.parse(text.slice(jsonStart, jsonEnd + 1));
     }
-  } catch {
-    // Fall through
+  } catch (e) {
+    console.error("Warning: Failed to parse JSON directly:", (e as Error).message);
   }
 
-  // Default result
+  // Default result with warning
+  console.error("Warning: Could not parse review result as JSON. Using fallback.");
   return {
-    summary: text.slice(0, 500),
+    summary: `解析失败。原始响应: ${text.slice(0, FALLBACK_SUMMARY_LENGTH)}`,
     issues: [],
-    score: 70,
+    score: FALLBACK_SCORE,
     byAgent: {},
   };
 }

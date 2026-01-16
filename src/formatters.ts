@@ -31,7 +31,8 @@ export function toMarkdown(result: ReviewResult): string {
           const loc = issue.file
             ? ` (\`${issue.file}${issue.line ? `:${issue.line}` : ""}\`)`
             : "";
-          lines.push(`- **[${issue.category}]**${loc} ${issue.description}`);
+          const agent = issue.agent ? ` [${issue.agent}]` : "";
+          lines.push(`- **[${issue.category}]**${agent}${loc} ${issue.description}`);
           if (issue.suggestion) {
             lines.push(`  - 💡 ${issue.suggestion}`);
           }
@@ -78,7 +79,8 @@ export function toTerminal(result: ReviewResult): string {
     `${colors.bold}Code Review Report${colors.reset}`,
     `Score: ${scoreColor}${result.score}/100${colors.reset}`,
     "",
-    `${colors.bold}Summary:${colors.reset} ${result.summary.slice(0, 200)}...`,
+    `${colors.bold}Summary:${colors.reset}`,
+    result.summary,
     "",
   ];
 
@@ -89,8 +91,9 @@ export function toTerminal(result: ReviewResult): string {
       const loc = issue.file
         ? `${issue.file}${issue.line ? `:${issue.line}` : ""}`
         : "";
+      const agent = issue.agent ? `<${issue.agent}>` : "";
       lines.push(
-        `  ${color}[${issue.severity}]${colors.reset} [${issue.category}] ${loc}`
+        `  ${color}[${issue.severity}]${colors.reset} [${issue.category}] ${agent} ${loc}`
       );
       lines.push(`    ${issue.description}`);
       if (issue.suggestion) {

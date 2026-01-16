@@ -3,11 +3,17 @@
  * CLI interface for multi-agent code review.
  */
 import { parseArgs } from "node:util";
-import { resolve } from "node:path";
-import { writeFileSync } from "node:fs";
+import { resolve, dirname } from "node:path";
+import { writeFileSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { loadConfig, applyConfig } from "./config.js";
 import { runReview, type ReviewRequest } from "./orchestrator.js";
 import { toJson, toMarkdown, toTerminal } from "./formatters.js";
+
+// Get version from package.json
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const pkg = JSON.parse(readFileSync(resolve(__dirname, "../package.json"), "utf-8"));
+const VERSION = pkg.version;
 
 // Load and apply configuration
 const config = loadConfig();
@@ -18,12 +24,20 @@ const { values, positionals } = parseArgs({
     help: { type: "boolean", short: "h" },
     format: { type: "string", short: "f", default: "terminal" },
     output: { type: "string", short: "o" },
+    save: { type: "string", short: "s" },
     base: { type: "string", short: "b", default: "main" },
     aspects: { type: "string", short: "a" },
     lang: { type: "string", short: "l", default: "zh" },
+    verbose: { type: "boolean", short: "v", default: false },
+    version: { type: "boolean", short: "V", default: false },
   },
   allowPositionals: true,
 });
+
+if (values.version) {
+  console.log(`codereview v${VERSION}`);
+  process.exit(0);
+}
 
 if (values.help || positionals.length === 0) {
   console.log(`
@@ -36,11 +50,14 @@ Usage:
 
 Options:
   -f, --format <format>   Output format: json, markdown, terminal (default: terminal)
-  -o, --output <file>     Output file (default: stdout)
+  -o, --output <file>     Output file only (no terminal output)
+  -s, --save <file>       Save to file while also showing terminal output
   -b, --base <branch>     Base branch for PR diff (default: main)
   -a, --aspects <list>    Comma-separated aspects: security,performance,quality,bugs
                           (default: all)
   -l, --lang <lang>       Output language: zh, en (default: zh)
+  -v, --verbose           Show detailed progress
+  -V, --version           Show version
   -h, --help              Show this help
 
 Configuration:
@@ -51,8 +68,9 @@ Examples:
   codereview pr                                    # Review PR against main
   codereview pr --base develop                     # Review PR against develop
   codereview files src/auth.ts src/api.ts          # Review specific files
-  codereview dir src/ --aspects security,bugs     # Security and bug review only
-  codereview pr --format json --output review.json # Save as JSON
+  codereview dir src/ --aspects security,bugs      # Security and bug review only
+  codereview pr -s review.md                       # Terminal + save markdown
+  codereview pr -o review.json -f json             # Save as JSON only
 `);
   process.exit(0);
 }
@@ -60,9 +78,18 @@ Examples:
 const command = positionals[0];
 const args = positionals.slice(1);
 
-// Parse aspects
-const aspects = values.aspects
-  ? (values.aspects.split(",") as ("security" | "performance" | "quality" | "bugs")[])
+// Parse aspects with validation
+const validAspects = ["security", "performance", "quality", "bugs"] as const;
+type Aspect = (typeof validAspects)[number];
+
+const aspects: Aspect[] | undefined = values.aspects
+  ? values.aspects.split(",").filter((a): a is Aspect => {
+      const isValid = validAspects.includes(a as Aspect);
+      if (!isValid) {
+        console.error(`Warning: Invalid aspect '${a}' ignored. Valid: ${validAspects.join(", ")}`);
+      }
+      return isValid;
+    })
   : undefined;
 
 // Parse language
@@ -109,11 +136,37 @@ switch (command) {
 }
 
 // Run review
-console.error("Starting multi-agent code review...");
+console.error(`codereview v${VERSION}`);
 console.error(`Aspects: ${aspects?.join(", ") ?? "all"}`);
 
 try {
-  const result = await runReview(request, resolve("."), lang);
+  const result = await runReview(request, {
+    cwd: resolve("."),
+    lang,
+    verbose: values.verbose,
+  });
+
+  // Show statistics
+  const stats = {
+    critical: result.issues.filter((i) => i.severity?.toUpperCase() === "CRITICAL").length,
+    high: result.issues.filter((i) => i.severity?.toUpperCase() === "HIGH").length,
+    medium: result.issues.filter((i) => i.severity?.toUpperCase() === "MEDIUM").length,
+    low: result.issues.filter((i) => i.severity?.toUpperCase() === "LOW").length,
+  };
+
+  console.error(`\nStatistics:`);
+  console.error(`  Total issues: ${result.issues.length}`);
+  console.error(`  CRITICAL: ${stats.critical}, HIGH: ${stats.high}, MEDIUM: ${stats.medium}, LOW: ${stats.low}`);
+  if (result.duration) {
+    console.error(`  Duration: ${(result.duration / 1000).toFixed(1)}s`);
+  }
+  if (Object.keys(result.byAgent).length > 0) {
+    console.error(`  By agent:`);
+    for (const [agent, data] of Object.entries(result.byAgent)) {
+      console.error(`    - ${agent}: ${data.issues?.length ?? 0} issues`);
+    }
+  }
+  console.error("");
 
   // Format output
   const formatters: Record<string, (r: typeof result) => string> = {
@@ -125,20 +178,38 @@ try {
   const formatter = formatters[values.format ?? "terminal"] ?? toTerminal;
   const output = formatter(result);
 
+  // Determine save file format from extension
+  const getSaveFormatter = (filename: string) => {
+    if (filename.endsWith(".json")) return toJson;
+    if (filename.endsWith(".md") || filename.endsWith(".markdown")) return toMarkdown;
+    return toMarkdown; // default to markdown for save
+  };
+
   // Write output
   if (values.output) {
+    // -o: output to file only
     writeFileSync(values.output, output);
     console.error(`Review written to ${values.output}`);
   } else {
+    // Show output (respects --format)
     console.log(output);
-  }
 
-  // Exit with error if critical issues found
-  const criticalCount = result.issues.filter((i) => i.severity === "CRITICAL").length;
-  if (criticalCount > 0) {
-    process.exit(1);
+    // -s: also save to file
+    if (values.save) {
+      const saveFormatter = getSaveFormatter(values.save);
+      writeFileSync(values.save, saveFormatter(result));
+      console.error(`\nReview also saved to ${values.save}`);
+    }
   }
+  // Normal exit - review completed successfully
 } catch (error) {
-  console.error("Error:", error);
+  if (error instanceof Error) {
+    console.error("Error:", error.message);
+    if (values.verbose) {
+      console.error("Stack:", error.stack);
+    }
+  } else {
+    console.error("Error:", String(error));
+  }
   process.exit(1);
 }
