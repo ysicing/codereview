@@ -56,9 +56,17 @@ Output format:
   "byAgent": {...}
 }`;
 
-export async function runReview(request: ReviewRequest, cwd?: string): Promise<ReviewResult> {
+export async function runReview(
+  request: ReviewRequest,
+  cwd?: string,
+  lang: "zh" | "en" = "zh"
+): Promise<ReviewResult> {
   const aspects = request.aspects ?? ["security", "performance", "quality", "bugs"];
   const workingDir = cwd ?? process.cwd();
+
+  const langPrompt = lang === "zh"
+    ? "请使用中文回复所有内容，包括问题描述和建议。"
+    : "Please respond in English for all content.";
 
   const agentMap: Record<string, string> = {
     security: "security-reviewer",
@@ -91,6 +99,8 @@ export async function runReview(request: ReviewRequest, cwd?: string): Promise<R
   }
 
   const prompt = `${reviewTarget}
+
+${langPrompt}
 
 Use the following sub-agents to perform the review:
 ${aspects.map(a => `- ${agentMap[a]}`).join("\n")}

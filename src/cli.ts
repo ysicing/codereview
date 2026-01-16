@@ -20,6 +20,7 @@ const { values, positionals } = parseArgs({
     output: { type: "string", short: "o" },
     base: { type: "string", short: "b", default: "main" },
     aspects: { type: "string", short: "a" },
+    lang: { type: "string", short: "l", default: "zh" },
   },
   allowPositionals: true,
 });
@@ -39,6 +40,7 @@ Options:
   -b, --base <branch>     Base branch for PR diff (default: main)
   -a, --aspects <list>    Comma-separated aspects: security,performance,quality,bugs
                           (default: all)
+  -l, --lang <lang>       Output language: zh, en (default: zh)
   -h, --help              Show this help
 
 Configuration:
@@ -62,6 +64,9 @@ const args = positionals.slice(1);
 const aspects = values.aspects
   ? (values.aspects.split(",") as ("security" | "performance" | "quality" | "bugs")[])
   : undefined;
+
+// Parse language
+const lang = (values.lang === "en" ? "en" : "zh") as "zh" | "en";
 
 // Build request
 let request: ReviewRequest;
@@ -108,7 +113,7 @@ console.error("Starting multi-agent code review...");
 console.error(`Aspects: ${aspects?.join(", ") ?? "all"}`);
 
 try {
-  const result = await runReview(request, resolve("."));
+  const result = await runReview(request, resolve("."), lang);
 
   // Format output
   const formatters: Record<string, (r: typeof result) => string> = {
