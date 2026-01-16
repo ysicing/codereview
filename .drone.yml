@@ -1,0 +1,48 @@
+kind: pipeline
+type: docker
+name: code-review
+
+trigger:
+  event:
+    - pull_request
+
+steps:
+  - name: multi-agent-review
+    image: your-registry/codereview:latest
+    environment:
+      ANTHROPIC_API_KEY:
+        from_secret: anthropic_api_key
+      GITHUB_TOKEN:
+        from_secret: github_token
+      # Optional: Custom API URL
+      # ANTHROPIC_BASE_URL:
+      #   from_secret: anthropic_base_url
+      REVIEW_MODE: pr
+      BASE_BRANCH: ${DRONE_TARGET_BRANCH}
+      OUTPUT_FORMAT: json
+      ASPECTS: security,performance,quality,bugs
+    commands:
+      - /entrypoint.sh
+
+---
+# Security-only review
+kind: pipeline
+type: docker
+name: security-review
+
+trigger:
+  event:
+    - pull_request
+
+steps:
+  - name: security-review
+    image: your-registry/codereview:latest
+    environment:
+      ANTHROPIC_API_KEY:
+        from_secret: anthropic_api_key
+      REVIEW_MODE: pr
+      BASE_BRANCH: ${DRONE_TARGET_BRANCH}
+      OUTPUT_FORMAT: markdown
+      ASPECTS: security
+    commands:
+      - /entrypoint.sh

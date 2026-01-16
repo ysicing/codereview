@@ -1,0 +1,38 @@
+pipeline:
+  name: Multi-Agent Code Review
+  identifier: multi_agent_code_review
+  projectIdentifier: your_project
+  orgIdentifier: your_org
+
+  stages:
+    - stage:
+        name: Code Review
+        identifier: code_review
+        type: CI
+        spec:
+          cloneCodebase: true
+          execution:
+            steps:
+              - step:
+                  type: Run
+                  name: Multi-Agent Review
+                  identifier: multi_agent_review
+                  spec:
+                    connectorRef: your_docker_connector
+                    image: your-registry/codereview:latest
+                    shell: Bash
+                    command: |
+                      /entrypoint.sh
+                    envVariables:
+                      ANTHROPIC_API_KEY: <+secrets.getValue("anthropic_api_key")>
+                      GITHUB_TOKEN: <+secrets.getValue("github_token")>
+                      REVIEW_MODE: pr
+                      BASE_BRANCH: <+codebase.targetBranch>
+                      OUTPUT_FORMAT: json
+                      ASPECTS: security,performance,quality,bugs
+
+  properties:
+    ci:
+      codebase:
+        connectorRef: your_git_connector
+        build: <+input>
