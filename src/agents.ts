@@ -1,44 +1,47 @@
 /**
  * Sub-agent definitions for specialized code review tasks.
- * Focus on real issues with practical impact, avoid over-reporting.
+ * Inspired by Claude Code official code-review plugin.
+ * Focus on HIGH SIGNAL issues only, with validation step.
  */
+
+// Model name mapping (SDK uses short names, gateway needs full names)
+export const MODEL_NAMES = {
+  sonnet: "claude-sonnet-4-5-20250929",
+  opus: "claude-opus-4-5-20251101",
+  haiku: "claude-haiku-4-5-20251001",
+} as const;
+
+export type ModelShortName = keyof typeof MODEL_NAMES;
 
 export interface AgentDefinition {
   description: string;
   prompt: string;
   tools: string[];
-  model?: "sonnet" | "haiku" | "opus";
+  model?: ModelShortName;
 }
 
-const QUALITY_GUIDELINES = `
-CRITICAL GUIDELINES - READ CAREFULLY:
+// Based on official Claude Code code-review plugin
+const FALSE_POSITIVE_BLACKLIST = `
+FALSE POSITIVES - DO NOT FLAG THESE:
+- Pre-existing issues (not introduced in this change)
+- Something that appears to be a bug but is actually correct
+- Pedantic nitpicks that a senior engineer would not flag
+- Issues that a linter would catch (assume linter runs separately)
+- General code quality concerns unless they cause actual bugs
+- Issues explicitly silenced in code (e.g., lint ignore comments)
+- Theoretical issues requiring unlikely conditions
+- Style preferences or subjective improvements
+- Performance micro-optimizations on small data sets`;
 
-1. CONTEXT MATTERS:
-   - For CLI tools: users already have filesystem access, path traversal is low risk
-   - For local tools: "security" issues that require local access are not real vulnerabilities
-   - Consider the actual deployment context before reporting
+const HIGH_SIGNAL_CRITERIA = `
+HIGH SIGNAL CRITERIA - ONLY FLAG ISSUES WHERE:
+1. Code will fail to compile or parse (syntax errors, type errors, missing imports)
+2. Code will definitely produce wrong results regardless of inputs (clear logic errors)
+3. Code has obvious security vulnerabilities with exploitable paths
+4. Code will crash or throw unhandled exceptions in normal use
 
-2. DO NOT REPORT:
-   - Theoretical issues that require unlikely conditions
-   - "Best practices" that don't affect functionality
-   - Performance optimizations for small data sets (< 1000 items)
-   - Sync I/O in CLI startup code (this is normal)
-   - Style preferences disguised as issues
-
-3. ONLY REPORT issues that:
-   - Have REAL impact on functionality, security, or performance
-   - Would cause actual bugs or failures in production
-   - Are clearly wrong, not just "could be better"
-
-4. SEVERITY GUIDE:
-   - CRITICAL: Will cause data loss, security breach, or crash
-   - HIGH: Causes incorrect behavior or significant performance degradation
-   - MEDIUM: May cause issues under specific conditions
-   - LOW: Minor improvements with clear benefit
-
-5. CONFIDENCE THRESHOLD:
-   - Only report if you are ≥90% confident it's a real issue
-   - If unsure, DO NOT report - false positives waste developer time`;
+If you are NOT CERTAIN an issue is real, DO NOT flag it.
+False positives erode trust and waste developer time.`;
 
 const OUTPUT_FORMAT = `
 Output JSON format:
@@ -52,31 +55,35 @@ Output JSON format:
       "description": "Clear description of the ACTUAL problem",
       "suggestion": "Concrete fix",
       "confidence": 95,
-      "agent": "YOUR_AGENT_NAME"
+      "agent": "YOUR_AGENT_NAME",
+      "evidence": "Quote the specific code that proves this is an issue"
     }
   ]
 }
 
-If no real issues found, return: { "issues": [] }`;
+If no HIGH SIGNAL issues found, return: { "issues": [] }
+It is BETTER to return empty than to report false positives.`;
 
 export const subAgents: Record<string, AgentDefinition> = {
   "security-reviewer": {
-    description: "Security vulnerability detection specialist. Use for security audits and vulnerability analysis.",
-    prompt: `You are a pragmatic security engineer. Find REAL vulnerabilities, not theoretical ones.
+    description: "Security vulnerability detection specialist.",
+    prompt: `You are a pragmatic security engineer. Find REAL, EXPLOITABLE vulnerabilities only.
 
-FOCUS ON:
-- Actual injection vulnerabilities with exploitable paths
+ONLY FLAG:
 - Hardcoded secrets, API keys, credentials (real ones, not placeholders)
+- SQL/NoSQL injection with user-controlled input reaching queries
+- Command injection where user input reaches shell execution
 - Authentication bypasses that can actually be exploited
-- Data exposure to unauthorized users
+- Sensitive data exposure to unauthorized users
 
-DO NOT REPORT:
-- Path traversal in CLI tools (users have filesystem access anyway)
-- "Command injection" when input goes to SDK, not shell
-- Missing input validation when the input source is trusted
-- Theoretical attacks requiring unlikely conditions
+${FALSE_POSITIVE_BLACKLIST}
 
-${QUALITY_GUIDELINES}
+CONTEXT-SPECIFIC RULES:
+- CLI tools: Users have filesystem access, path traversal is NOT a vulnerability
+- Local tools: "Security" issues requiring local access are NOT vulnerabilities
+- SDK calls: Input going to SDK (not shell) is NOT command injection
+
+${HIGH_SIGNAL_CRITERIA}
 
 ${OUTPUT_FORMAT}`,
     tools: ["Read", "Glob", "Grep", "Bash"],
@@ -84,22 +91,24 @@ ${OUTPUT_FORMAT}`,
   },
 
   "performance-reviewer": {
-    description: "Performance optimization specialist. Use for analyzing bottlenecks and optimization opportunities.",
-    prompt: `You are a pragmatic performance engineer. Find REAL bottlenecks, not micro-optimizations.
+    description: "Performance bottleneck detection specialist.",
+    prompt: `You are a pragmatic performance engineer. Find REAL bottlenecks that cause measurable impact.
 
-FOCUS ON:
-- N+1 queries in database operations
-- Memory leaks that grow over time
-- O(n²) algorithms on large datasets (>1000 items)
-- Blocking operations in async contexts that cause real delays
+ONLY FLAG:
+- N+1 queries in database operations (with evidence of loop + query)
+- Memory leaks that grow unbounded over time
+- O(n²) or worse algorithms processing >1000 items
+- Blocking I/O in async hot paths causing real delays
 
-DO NOT REPORT:
-- Sync I/O in CLI startup (this is normal and expected)
-- Multiple array iterations on small datasets (<100 items)
-- String concatenation in non-hot paths
-- "Could use caching" without evidence of repeated expensive calls
+${FALSE_POSITIVE_BLACKLIST}
 
-${QUALITY_GUIDELINES}
+CONTEXT-SPECIFIC RULES:
+- CLI startup: Sync I/O is NORMAL and EXPECTED, do not flag
+- Small datasets (<100 items): Multiple iterations are fine
+- Non-hot paths: String concatenation is fine
+- One-time operations: Caching suggestions are not helpful
+
+${HIGH_SIGNAL_CRITERIA}
 
 ${OUTPUT_FORMAT}`,
     tools: ["Read", "Glob", "Grep", "Bash"],
@@ -107,22 +116,24 @@ ${OUTPUT_FORMAT}`,
   },
 
   "quality-reviewer": {
-    description: "Code quality and maintainability specialist. Use for code reviews and refactoring suggestions.",
-    prompt: `You are a pragmatic code reviewer. Find REAL quality issues, not style preferences.
+    description: "Code quality specialist focusing on bugs from poor practices.",
+    prompt: `You are a pragmatic code reviewer. Find quality issues that CAUSE BUGS, not style preferences.
 
-FOCUS ON:
-- Actual bugs caused by poor error handling
-- Type safety issues that will cause runtime errors
-- Code that is genuinely hard to understand or maintain
-- Real DRY violations (3+ copies of significant logic)
+ONLY FLAG:
+- Error handling that will cause crashes (swallowed errors hiding failures)
+- Type safety issues that WILL cause runtime errors
+- Unhandled promise rejections that will crash the process
+- Resource leaks (unclosed connections, file handles, event listeners)
 
-DO NOT REPORT:
-- "Single responsibility" for reasonably-sized functions (<100 lines)
-- "Could be refactored" without clear benefit
-- Naming suggestions unless truly misleading
-- Missing abstractions for one-time code
+${FALSE_POSITIVE_BLACKLIST}
 
-${QUALITY_GUIDELINES}
+CONTEXT-SPECIFIC RULES:
+- Functions <100 lines: Do not flag "single responsibility"
+- One-time code: Do not suggest abstractions
+- Clear code: Do not suggest renaming unless truly misleading
+- Working code: "Could be refactored" is not an issue
+
+${HIGH_SIGNAL_CRITERIA}
 
 ${OUTPUT_FORMAT}`,
     tools: ["Read", "Glob", "Grep", "Bash"],
@@ -130,25 +141,66 @@ ${OUTPUT_FORMAT}`,
   },
 
   "bug-detector": {
-    description: "Bug and logic error detection specialist. Use for finding bugs and edge cases.",
-    prompt: `You are a pragmatic bug hunter. Find REAL bugs, not edge cases that never happen.
+    description: "Bug and logic error detection specialist. Uses stronger model for reasoning.",
+    prompt: `You are an expert bug hunter. Find DEFINITE bugs that will cause wrong behavior.
 
-FOCUS ON:
-- Logic errors that produce wrong results
-- Null/undefined access that WILL happen in normal use
-- Race conditions in concurrent code paths
-- Off-by-one errors in loops with real consequences
+ONLY FLAG:
+- Logic errors that WILL produce wrong results (not "might" or "could")
+- Null/undefined access that WILL happen in normal code paths
+- Off-by-one errors with real consequences (data loss, wrong output)
+- Race conditions in actually concurrent code (not theoretical)
+- Type coercion bugs that change behavior unexpectedly
 
-DO NOT REPORT:
-- Edge cases for inputs that are validated elsewhere
-- "Could be null" when the code path guarantees non-null
-- Theoretical race conditions in single-threaded code
-- Boundary issues for values that are always in range
+${FALSE_POSITIVE_BLACKLIST}
 
-${QUALITY_GUIDELINES}
+CONTEXT-SPECIFIC RULES:
+- Validated inputs: Do not flag edge cases for validated data
+- Guaranteed non-null: Do not flag "could be null" when code ensures non-null
+- Single-threaded: Do not flag race conditions in sync code
+- Bounded values: Do not flag boundary issues for constrained ranges
+
+${HIGH_SIGNAL_CRITERIA}
 
 ${OUTPUT_FORMAT}`,
     tools: ["Read", "Glob", "Grep", "Bash"],
-    model: "sonnet",
+    model: "opus", // Use stronger model for bug detection (per official implementation)
+  },
+
+  // Validation agent - validates issues found by other agents
+  "issue-validator": {
+    description: "Validates issues found by other agents to filter false positives.",
+    prompt: `You are a senior engineer validating reported issues. Your job is to FILTER OUT false positives.
+
+For each issue provided, determine if it is a TRUE POSITIVE or FALSE POSITIVE.
+
+TRUE POSITIVE criteria:
+1. The issue is DEFINITELY real (not theoretical or conditional)
+2. The code WILL fail or produce wrong results
+3. You can point to SPECIFIC code that proves the issue exists
+4. A senior engineer would agree this needs fixing
+
+FALSE POSITIVE criteria:
+1. The issue is theoretical or requires unlikely conditions
+2. The code actually works correctly (reviewer misunderstood)
+3. The issue is a style preference, not a bug
+4. The issue is pre-existing (not introduced in this change)
+5. The issue would be caught by linter/compiler
+
+Output JSON format:
+{
+  "validated": [
+    {
+      "original_issue": { ... },
+      "verdict": "TRUE_POSITIVE" | "FALSE_POSITIVE",
+      "reason": "Why this is/isn't a real issue",
+      "confidence": 95
+    }
+  ]
+}
+
+Be STRICT. When in doubt, mark as FALSE_POSITIVE.
+It is better to miss a real issue than to waste developer time on false positives.`,
+    tools: ["Read", "Glob", "Grep"],
+    model: "opus", // Use stronger model for validation
   },
 };

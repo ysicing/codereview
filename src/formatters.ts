@@ -87,13 +87,14 @@ export function toTerminal(result: ReviewResult): string {
   if (result.issues.length > 0) {
     lines.push(`${colors.bold}Issues (${result.issues.length}):${colors.reset}`);
     for (const issue of result.issues) {
-      const color = colors[issue.severity] ?? "";
+      const severity = issue.severity ?? "MEDIUM";
+      const color = colors[severity] ?? "";
       const loc = issue.file
         ? `${issue.file}${issue.line ? `:${issue.line}` : ""}`
         : "";
       const agent = issue.agent ? `<${issue.agent}>` : "";
       lines.push(
-        `  ${color}[${issue.severity}]${colors.reset} [${issue.category}] ${agent} ${loc}`
+        `  ${color}[${severity}]${colors.reset} [${issue.category}] ${agent} ${loc}`
       );
       lines.push(`    ${issue.description}`);
       if (issue.suggestion) {

@@ -2,7 +2,7 @@
  * Main orchestrator that coordinates sub-agents for code review.
  */
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { subAgents } from "./agents.js";
+import { subAgents, MODEL_NAMES } from "./agents.js";
 
 export interface ReviewRequest {
   type: "pr" | "files" | "directory";
@@ -20,7 +20,7 @@ export interface ReviewResult {
 }
 
 export interface Issue {
-  severity: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+  severity?: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
   category: string;
   file?: string;
   line?: number;
@@ -41,28 +41,30 @@ const MAX_REVIEW_TURNS = 30;
 const FALLBACK_SUMMARY_LENGTH = 500;
 const FALLBACK_SCORE = 0;
 
-const ORCHESTRATOR_PROMPT = `You are a code review orchestrator. Your job is to:
+// Two-phase orchestrator prompt inspired by official Claude Code code-review plugin
+const ORCHESTRATOR_PROMPT = `You are a code review orchestrator implementing a TWO-PHASE review process.
 
-1. Analyze the review request
-2. Delegate to specialized sub-agents based on the requested aspects
-3. Aggregate and deduplicate results
-4. Provide a final summary with overall score (0-100)
+PHASE 1: DETECTION
+- Launch ALL review sub-agents in PARALLEL (multiple Task tool calls in ONE response)
+- Collect all potential issues from each agent
 
-IMPORTANT: Launch ALL sub-agents in PARALLEL by making multiple Task tool calls in a SINGLE response.
-Do NOT wait for one agent to complete before launching the next.
+PHASE 2: VALIDATION (CRITICAL)
+- For each issue found, launch the issue-validator agent to verify it's a TRUE POSITIVE
+- Filter out any issues marked as FALSE_POSITIVE
+- Only include validated issues in the final result
 
-For each review:
-1. First understand what needs to be reviewed (PR diff, files, or directory)
-2. Launch ALL appropriate sub-agents simultaneously using multiple Task tool calls in ONE message
-3. Wait for all agents to complete and collect their findings
-4. Deduplicate similar issues
-5. Calculate overall score based on issue severity
-6. Return structured JSON result
+This two-phase approach ensures HIGH SIGNAL reviews with minimal false positives.
+
+IMPORTANT RULES:
+1. Launch ALL detection agents in PARALLEL (not sequentially)
+2. After detection, launch validation agents for each issue
+3. Only include issues that pass validation
+4. If no issues pass validation, that's a GOOD result - return empty issues array
 
 Output format:
 {
-  "summary": "Brief summary of findings",
-  "issues": [...],
+  "summary": "Brief summary of validated findings",
+  "issues": [...], // Only validated TRUE_POSITIVE issues
   "score": 85,
   "byAgent": {...}
 }`;
@@ -130,7 +132,7 @@ After all agents complete, aggregate results into JSON format.`;
   const response = query({
     prompt,
     options: {
-      model: "claude-sonnet-4-5-20250929",
+      model: MODEL_NAMES.sonnet,
       systemPrompt: ORCHESTRATOR_PROMPT,
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
@@ -146,10 +148,11 @@ After all agents complete, aggregate results into JSON format.`;
   activeAgentNames.forEach(name => agentStatus[name] = "pending");
 
   for await (const message of response) {
-    // Track subagent progress
+    // Track subagent progress - use type guard for safety
     if (message.type === "system" && "subtype" in message) {
-      const subtype = (message as { subtype?: string }).subtype;
-      const agentName = (message as { agent_name?: string }).agent_name;
+      const msg = message as Record<string, unknown>;
+      const subtype = typeof msg.subtype === "string" ? msg.subtype : undefined;
+      const agentName = typeof msg.agent_name === "string" ? msg.agent_name : undefined;
       if (subtype === "agent_start" && agentName) {
         agentStatus[agentName] = "running";
         console.error(`  ▶ [${agentName}] Started`);

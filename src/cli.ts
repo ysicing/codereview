@@ -82,11 +82,12 @@ const args = positionals.slice(1);
 const validAspects = ["security", "performance", "quality", "bugs"] as const;
 type Aspect = (typeof validAspects)[number];
 
-const aspects: Aspect[] | undefined = values.aspects
+const aspects: Aspect[] | undefined = values.aspects?.trim()
   ? values.aspects.split(",").filter((a): a is Aspect => {
-      const isValid = validAspects.includes(a as Aspect);
-      if (!isValid) {
-        console.error(`Warning: Invalid aspect '${a}' ignored. Valid: ${validAspects.join(", ")}`);
+      const trimmed = a.trim();
+      const isValid = validAspects.includes(trimmed as Aspect);
+      if (!isValid && trimmed) {
+        console.error(`Warning: Invalid aspect '${trimmed}' ignored. Valid: ${validAspects.join(", ")}`);
       }
       return isValid;
     })

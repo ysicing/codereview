@@ -1,6 +1,6 @@
 {
   "name": "codereview",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Multi-agent code review system powered by Claude Agent SDK",
   "type": "module",
   "main": "dist/index.js",
