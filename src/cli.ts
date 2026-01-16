@@ -3,6 +3,7 @@
  * CLI interface for multi-agent code review.
  */
 import { parseArgs } from "node:util";
+import { resolve } from "node:path";
 import { writeFileSync } from "node:fs";
 import { loadConfig, applyConfig } from "./config.js";
 import { runReview, type ReviewRequest } from "./orchestrator.js";
@@ -107,7 +108,7 @@ console.error("Starting multi-agent code review...");
 console.error(`Aspects: ${aspects?.join(", ") ?? "all"}`);
 
 try {
-  const result = await runReview(request);
+  const result = await runReview(request, resolve("."));
 
   // Format output
   const formatters: Record<string, (r: typeof result) => string> = {

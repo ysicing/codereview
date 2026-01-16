@@ -56,8 +56,9 @@ Output format:
   "byAgent": {...}
 }`;
 
-export async function runReview(request: ReviewRequest): Promise<ReviewResult> {
+export async function runReview(request: ReviewRequest, cwd?: string): Promise<ReviewResult> {
   const aspects = request.aspects ?? ["security", "performance", "quality", "bugs"];
+  const workingDir = cwd ?? process.cwd();
 
   const agentMap: Record<string, string> = {
     security: "security-reviewer",
@@ -101,27 +102,57 @@ Launch all agents, then aggregate results into JSON format.`;
   const response = query({
     prompt,
     options: {
-      model: "claude-sonnet-4-5",
+      model: "claude-sonnet-4-5-20250929",
       systemPrompt: ORCHESTRATOR_PROMPT,
       permissionMode: "bypassPermissions",
+      allowDangerouslySkipPermissions: true,
+      cwd: workingDir,
       agents: activeAgents,
+      maxTurns: 30,
+      stderr: (data: string) => process.stderr.write(data),
     },
   });
 
-  for await (const message of response) {
-    if (message.type === "assistant") {
-      // SDKAssistantMessage wraps APIAssistantMessage in message.message
-      const content = message.message.content;
+  const activeAgentNames = Object.keys(activeAgents);
+  const agentStatus: Record<string, string> = {};
+  activeAgentNames.forEach(name => agentStatus[name] = "pending");
 
-      if (typeof content === "string") {
-        resultText += content;
-      } else if (Array.isArray(content)) {
+  for await (const message of response) {
+    // Track subagent progress
+    if (message.type === "system" && "subtype" in message) {
+      const subtype = (message as { subtype?: string }).subtype;
+      const agentName = (message as { agent_name?: string }).agent_name;
+      if (subtype === "agent_start" && agentName) {
+        agentStatus[agentName] = "running";
+        console.error(`  ▶ [${agentName}] Started`);
+      } else if (subtype === "agent_stop" && agentName) {
+        agentStatus[agentName] = "done";
+        console.error(`  ✓ [${agentName}] Completed`);
+      }
+    }
+
+    // Check for tool_use to detect Task tool calls (subagent launches)
+    if (message.type === "assistant") {
+      const content = message.message.content;
+      if (Array.isArray(content)) {
         for (const block of content) {
+          if (block.type === "tool_use" && block.name === "Task") {
+            const input = block.input as { subagent_type?: string; description?: string };
+            if (input.subagent_type) {
+              console.error(`  → Launching: ${input.subagent_type} - ${input.description || ""}`);
+            }
+          }
           if (block.type === "text" && "text" in block) {
             resultText += block.text;
           }
         }
+      } else if (typeof content === "string") {
+        resultText += content;
       }
+    }
+
+    if (message.type === "result") {
+      console.error("  ✓ Review completed");
     }
   }
 
