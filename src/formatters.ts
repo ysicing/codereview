@@ -52,6 +52,15 @@ export function toMarkdown(result: ReviewResult): string {
     lines.push(`- High: ${result.statistics.high}`);
     lines.push(`- Medium: ${result.statistics.medium}`);
     lines.push(`- Low: ${result.statistics.low}`);
+    if (result.duration) {
+      lines.push(`- Duration: ${(result.duration / 1000).toFixed(1)}s`);
+    }
+    if (result.usage) {
+      lines.push(`- Tokens: ${result.usage.inputTokens.toLocaleString()} in + ${result.usage.outputTokens.toLocaleString()} out = ${result.usage.totalTokens.toLocaleString()} total`);
+      if (result.usage.costUsd !== undefined) {
+        lines.push(`- Cost: $${result.usage.costUsd.toFixed(4)}`);
+      }
+    }
     if (Object.keys(result.statistics.byAgent).length > 0) {
       lines.push("", "### By Agent");
       for (const [agent, count] of Object.entries(result.statistics.byAgent)) {

@@ -26,6 +26,14 @@ export interface ReviewResult {
   score: number;
   statistics: ReviewStatistics;
   duration?: number; // execution time in ms
+  usage?: TokenUsage; // token consumption
+}
+
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  costUsd?: number;
 }
 
 export interface ReviewStatistics {
@@ -174,6 +182,7 @@ After all agents complete:
 Remember: Only include HIGH SIGNAL issues that are definitely real problems.`;
 
   let resultText = "";
+  let tokenUsage: TokenUsage | undefined;
 
   const response = query({
     prompt,
@@ -277,6 +286,34 @@ Remember: Only include HIGH SIGNAL issues that are definitely real problems.`;
         }
         resultText = finalText;
       }
+
+      // Extract token usage from result message
+      // Try modelUsage first (contains per-model breakdown with full totals)
+      let totalInput = 0, totalOutput = 0;
+      if (resultMsg.modelUsage && typeof resultMsg.modelUsage === "object") {
+        const modelUsage = resultMsg.modelUsage as Record<string, { input_tokens?: number; output_tokens?: number }>;
+        for (const usage of Object.values(modelUsage)) {
+          totalInput += usage.input_tokens ?? 0;
+          totalOutput += usage.output_tokens ?? 0;
+        }
+      }
+
+      if (totalInput > 0 || totalOutput > 0) {
+        tokenUsage = {
+          inputTokens: totalInput,
+          outputTokens: totalOutput,
+          totalTokens: totalInput + totalOutput,
+          costUsd: typeof resultMsg.total_cost_usd === "number" ? resultMsg.total_cost_usd : undefined,
+        };
+      } else if (resultMsg.usage && typeof resultMsg.usage === "object") {
+        const usage = resultMsg.usage as Record<string, unknown>;
+        tokenUsage = {
+          inputTokens: (usage.input_tokens as number) ?? 0,
+          outputTokens: (usage.output_tokens as number) ?? 0,
+          totalTokens: ((usage.input_tokens as number) ?? 0) + ((usage.output_tokens as number) ?? 0),
+          costUsd: typeof resultMsg.total_cost_usd === "number" ? resultMsg.total_cost_usd : undefined,
+        };
+      }
     }
   }
   } catch (err) {
@@ -295,6 +332,7 @@ Remember: Only include HIGH SIGNAL issues that are definitely real problems.`;
 
   const result = parseResult(resultText);
   result.duration = Date.now() - startTime;
+  result.usage = tokenUsage;
   return result;
 }
 

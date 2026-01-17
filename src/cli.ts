@@ -239,6 +239,13 @@ try {
   if (result.duration) {
     console.error(`  Duration: ${(result.duration / 1000).toFixed(1)}s`);
   }
+  if (result.usage) {
+    const u = result.usage;
+    console.error(`  Tokens: ${u.inputTokens.toLocaleString()} in + ${u.outputTokens.toLocaleString()} out = ${u.totalTokens.toLocaleString()} total`);
+    if (u.costUsd !== undefined) {
+      console.error(`  Cost: $${u.costUsd.toFixed(4)}`);
+    }
+  }
   if (Object.keys(stats.byAgent).length > 0) {
     console.error(`  By agent:`);
     for (const [agent, count] of Object.entries(stats.byAgent)) {
