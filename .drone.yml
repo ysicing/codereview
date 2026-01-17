@@ -9,23 +9,24 @@ trigger:
 steps:
   - name: multi-agent-review
     image: your-registry/codereview:latest
-    environment:
-      ANTHROPIC_API_KEY:
+    settings:
+      api_key:
         from_secret: anthropic_api_key
-      GITHUB_TOKEN:
+      github_token:
         from_secret: github_token
-      # Optional: Custom API URL
-      # ANTHROPIC_BASE_URL:
+      mode: pr
+      base: ${DRONE_TARGET_BRANCH}
+      format: json
+      aspects: security,performance,quality,bugs
+      lang: zh
+      # Optional settings:
+      # base_url:
       #   from_secret: anthropic_base_url
-      REVIEW_MODE: pr
-      BASE_BRANCH: ${DRONE_TARGET_BRANCH}
-      OUTPUT_FORMAT: json
-      ASPECTS: security,performance,quality,bugs
-    commands:
-      - /entrypoint.sh
+      # output: /drone/src/review-report.json
+      # verbose: true
 
 ---
-# Security-only review
+# Security-only review pipeline
 kind: pipeline
 type: docker
 name: security-review
@@ -33,16 +34,43 @@ name: security-review
 trigger:
   event:
     - pull_request
+  branch:
+    - main
+    - master
 
 steps:
-  - name: security-review
+  - name: security-scan
     image: your-registry/codereview:latest
-    environment:
-      ANTHROPIC_API_KEY:
+    settings:
+      api_key:
         from_secret: anthropic_api_key
-      REVIEW_MODE: pr
-      BASE_BRANCH: ${DRONE_TARGET_BRANCH}
-      OUTPUT_FORMAT: markdown
-      ASPECTS: security
-    commands:
-      - /entrypoint.sh
+      mode: pr
+      base: ${DRONE_TARGET_BRANCH}
+      format: markdown
+      aspects: security
+      lang: zh
+
+---
+# Directory review (for scheduled scans)
+kind: pipeline
+type: docker
+name: full-codebase-review
+
+trigger:
+  event:
+    - cron
+  cron:
+    - weekly-review
+
+steps:
+  - name: full-review
+    image: your-registry/codereview:latest
+    settings:
+      api_key:
+        from_secret: anthropic_api_key
+      mode: dir
+      dir: src
+      format: markdown
+      aspects: security,performance,quality,bugs
+      output: /drone/src/weekly-review.md
+      verbose: true
