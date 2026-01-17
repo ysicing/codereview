@@ -39,28 +39,43 @@ export function loadConfig(): Config {
   const settingsPath = join(homedir(), ".claude", "settings.json");
 
   if (existsSync(settingsPath)) {
+    let content: string;
     try {
-      const content = readFileSync(settingsPath, "utf-8");
-      const settings: ClaudeSettings = JSON.parse(content);
+      content = readFileSync(settingsPath, "utf-8");
+    } catch (readError) {
+      console.error(`Warning: Cannot read ${settingsPath}:`, readError);
+      return exitWithConfigError();
+    }
 
-      // Check for API key in settings (support both field names)
-      const settingsApiKey =
-        settings.apiKey ||
-        settings.env?.ANTHROPIC_API_KEY ||
-        settings.env?.ANTHROPIC_AUTH_TOKEN;
+    let settings: ClaudeSettings;
+    try {
+      settings = JSON.parse(content);
+    } catch (parseError) {
+      console.error(`Error: ${settingsPath} contains invalid JSON.`);
+      console.error(`  Parse error: ${(parseError as Error).message}`);
+      console.error(`  Please fix the JSON syntax and try again.`);
+      process.exit(1);
+    }
 
-      if (settingsApiKey) {
-        return {
-          apiKey: settingsApiKey,
-          baseUrl: settings.baseUrl || settings.env?.ANTHROPIC_BASE_URL,
-        };
-      }
-    } catch (error) {
-      console.error(`Warning: Failed to parse ${settingsPath}:`, error);
+    // Check for API key in settings (support both field names)
+    const settingsApiKey =
+      settings.apiKey ||
+      settings.env?.ANTHROPIC_API_KEY ||
+      settings.env?.ANTHROPIC_AUTH_TOKEN;
+
+    if (settingsApiKey) {
+      return {
+        apiKey: settingsApiKey,
+        baseUrl: settings.baseUrl || settings.env?.ANTHROPIC_BASE_URL,
+      };
     }
   }
 
   // 3. No configuration found
+  return exitWithConfigError();
+}
+
+function exitWithConfigError(): never {
   console.error(`
 Error: No API configuration found.
 

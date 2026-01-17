@@ -110,9 +110,17 @@ export async function runReview(
     case "pr":
       reviewTarget = `Review the PR diff. Base branch: ${request.baseBranch ?? "main"}`;
       break;
-    case "files":
-      reviewTarget = `Review these files: ${request.target}`;
+    case "files": {
+      // Parse JSON array if present, otherwise treat as space-separated (backward compatible)
+      let files: string[];
+      try {
+        files = JSON.parse(request.target);
+      } catch {
+        files = request.target.split(" ").filter(Boolean);
+      }
+      reviewTarget = `Review these files: ${files.map(f => `"${f}"`).join(", ")}`;
       break;
+    }
     case "directory":
       reviewTarget = `Review all code files in directory: ${request.target}`;
       break;
@@ -196,7 +204,8 @@ After all agents complete, aggregate results into JSON format.`;
   return result;
 }
 
-function parseResult(text: string): ReviewResult {
+// Exported for testing
+export function parseResult(text: string): ReviewResult {
   // Try to extract JSON from the response
   const jsonMatch = text.match(/```json\s*([\s\S]*?)\s*```/);
   if (jsonMatch) {

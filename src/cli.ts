@@ -117,7 +117,7 @@ switch (command) {
     }
     request = {
       type: "files",
-      target: args.join(" "),
+      target: JSON.stringify(args), // Use JSON array to preserve filenames with spaces
       aspects,
     };
     break;
