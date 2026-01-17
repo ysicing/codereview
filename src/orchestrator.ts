@@ -2,7 +2,8 @@
  * Main orchestrator that coordinates sub-agents for code review.
  */
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { subAgents, MODEL_NAMES } from "./agents.js";
+import { getSubAgents, MODEL_NAMES, type AgentDefinition } from "./agents.js";
+import { loadPrompt, type PromptLang } from "./prompts.js";
 
 export interface ReviewRequest {
   type: "pr" | "files" | "directory";
@@ -50,84 +51,6 @@ const MAX_REVIEW_TURNS = 30;
 const FALLBACK_SUMMARY_LENGTH = 500;
 const FALLBACK_SCORE = 0;
 
-// Two-phase orchestrator prompt inspired by official Claude Code code-review plugin
-const ORCHESTRATOR_PROMPT = `You are a code review orchestrator implementing a TWO-PHASE review process.
-
-PHASE 1: DETECTION
-- Launch ALL review sub-agents in PARALLEL (multiple Task tool calls in ONE response)
-- Collect all potential issues from each agent
-
-PHASE 2: VALIDATION (CRITICAL)
-- For each issue found, launch the issue-validator agent to verify it's a TRUE POSITIVE
-- Filter out any issues marked as FALSE_POSITIVE
-- Only include validated issues in the final result
-
-This two-phase approach ensures HIGH SIGNAL reviews with minimal false positives.
-
-**CRITICAL: We only want HIGH SIGNAL issues.** Flag issues where:
-- The code will fail to compile or parse (syntax errors, type errors, missing imports)
-- The code will definitely produce wrong results regardless of inputs (clear logic errors)
-- Clear, unambiguous CLAUDE.md violations where you can quote the exact rule being broken
-- Obvious security vulnerabilities with exploitable paths
-
-Do NOT flag:
-- Code style or quality concerns (unless explicitly required in CLAUDE.md)
-- Potential issues that depend on specific inputs or state
-- Subjective suggestions or improvements
-- Pre-existing issues not introduced in this change
-
-If you are not certain an issue is real, do not flag it. False positives erode trust.
-
-IMPORTANT RULES:
-1. Launch ALL detection agents in PARALLEL (not sequentially)
-2. After detection, launch validation agents for each issue
-3. Only include issues that pass validation
-4. If no issues pass validation, that's a GOOD result - return empty issues array
-
-**FINAL OUTPUT FORMAT (REQUIRED):**
-After all validation is complete, output ONLY a JSON object (no markdown code blocks, no extra text):
-{
-  "summary": "1-2 sentence summary",
-  "issues": [
-    {
-      "severity": "CRITICAL|HIGH|MEDIUM|LOW",
-      "category": "bug|security|performance|quality",
-      "file": "path/to/file.ts",
-      "line": 42,
-      "description": "Brief description",
-      "suggestion": "Brief fix",
-      "agent": "agent-name"
-    }
-  ],
-  "score": 85,
-  "statistics": {
-    "total": 1,
-    "critical": 0,
-    "high": 1,
-    "medium": 0,
-    "low": 0,
-    "byAgent": {
-      "security-reviewer": 0,
-      "performance-reviewer": 0,
-      "quality-reviewer": 0,
-      "bug-detector": 1
-    }
-  }
-}
-
-CRITICAL OUTPUT RULES:
-- Each issue MUST include "agent" field (e.g., "security-reviewer", "bug-detector")
-- statistics.byAgent counts issues per agent (all agents, even with 0 issues)
-- Keep summary under 100 characters
-- Keep each description under 100 characters
-
-The score should be 0-100, where:
-- 100 = No issues found
-- 90-99 = Only LOW severity issues
-- 70-89 = MEDIUM severity issues
-- 50-69 = HIGH severity issues
-- 0-49 = CRITICAL severity issues`;
-
 export interface ReviewOptions {
   cwd?: string;
   lang?: "zh" | "en";
@@ -145,6 +68,11 @@ export async function runReview(
   const aspects = request.aspects ?? ["security", "performance", "quality", "bugs"];
   const workingDir = cwd ?? process.cwd();
 
+  // Load prompts and agents for the specified language
+  const promptLang: PromptLang = lang;
+  const ORCHESTRATOR_PROMPT = loadPrompt("orchestrator", promptLang);
+  const subAgents = getSubAgents(promptLang);
+
   const langPrompt = lang === "zh"
     ? "请使用中文回复所有内容，包括问题描述和建议。"
     : "Please respond in English for all content.";
@@ -157,7 +85,7 @@ export async function runReview(
   };
 
   // Filter agents based on requested aspects
-  const activeAgents: Record<string, typeof subAgents[string]> = {};
+  const activeAgents: Record<string, AgentDefinition> = {};
   for (const aspect of aspects) {
     const agentName = agentMap[aspect];
     if (agentName && subAgents[agentName]) {
