@@ -44,14 +44,21 @@ export function toMarkdown(result: ReviewResult): string {
     lines.push("## No Issues Found ✅");
   }
 
-  // Agent breakdown
-  if (Object.keys(result.byAgent).length > 0) {
-    lines.push("## Agent Breakdown", "");
-    for (const [agent, agentResult] of Object.entries(result.byAgent)) {
-      lines.push(`### ${agent}`);
-      lines.push(`Found ${agentResult.issues.length} issues`);
-      lines.push("");
+  // Statistics
+  if (result.statistics) {
+    lines.push("## Statistics", "");
+    lines.push(`- Total: ${result.statistics.total}`);
+    lines.push(`- Critical: ${result.statistics.critical}`);
+    lines.push(`- High: ${result.statistics.high}`);
+    lines.push(`- Medium: ${result.statistics.medium}`);
+    lines.push(`- Low: ${result.statistics.low}`);
+    if (Object.keys(result.statistics.byAgent).length > 0) {
+      lines.push("", "### By Agent");
+      for (const [agent, count] of Object.entries(result.statistics.byAgent)) {
+        lines.push(`- ${agent}: ${count} issues`);
+      }
     }
+    lines.push("");
   }
 
   return lines.join("\n");
@@ -104,6 +111,61 @@ export function toTerminal(result: ReviewResult): string {
   } else {
     lines.push(`${colors.green}No issues found ✓${colors.reset}`);
   }
+
+  return lines.join("\n");
+}
+
+/**
+ * Format for GitHub PR comment.
+ * Follows official Claude Code code-review plugin format.
+ */
+export function toGitHubComment(
+  result: ReviewResult,
+  repoInfo?: { owner: string; repo: string } | null,
+  fullSha?: string
+): string {
+  const lines: string[] = ["## Code review", ""];
+
+  if (result.issues.length === 0) {
+    lines.push("No issues found. Checked for bugs and CLAUDE.md compliance.");
+  } else {
+    lines.push(`Found ${result.issues.length} issue${result.issues.length > 1 ? "s" : ""}:`, "");
+
+    result.issues.forEach((issue, index) => {
+      // Format the issue description with context
+      let issueDesc = `${index + 1}. ${issue.description}`;
+
+      // Add category/reason context
+      if (issue.category) {
+        issueDesc += ` (${issue.category})`;
+      }
+      lines.push(issueDesc);
+
+      // Add code link if available
+      if (issue.file && repoInfo && fullSha) {
+        const startLine = issue.line ?? 1;
+        const endLine = issue.endLine ?? (issue.line ? issue.line + 2 : 3);
+        const link = `https://github.com/${repoInfo.owner}/${repoInfo.repo}/blob/${fullSha}/${issue.file}#L${startLine}-L${endLine}`;
+        lines.push("", link);
+      } else if (issue.file) {
+        lines.push("", `File: \`${issue.file}${issue.line ? `:${issue.line}` : ""}\``);
+      }
+
+      // Add suggestion if available
+      if (issue.suggestion) {
+        lines.push("", `> **Suggestion:** ${issue.suggestion}`);
+      }
+
+      lines.push("");
+    });
+  }
+
+  // Add signature
+  lines.push("---");
+  lines.push("");
+  lines.push("Generated with [Claude Code](https://claude.ai/code)");
+  lines.push("");
+  lines.push("<sub>If this code review was useful, please react with 👍. Otherwise, react with 👎.</sub>");
 
   return lines.join("\n");
 }

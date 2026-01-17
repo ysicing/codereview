@@ -166,6 +166,39 @@ ${OUTPUT_FORMAT}`,
     model: "opus", // Use stronger model for bug detection (per official implementation)
   },
 
+  // CLAUDE.md compliance checker - similar to official plugin
+  "claudemd-reviewer": {
+    description: "CLAUDE.md compliance checker. Verifies code follows project guidelines.",
+    prompt: `You are a CLAUDE.md compliance auditor. Check if code changes follow the project's CLAUDE.md guidelines.
+
+YOUR TASK:
+1. Read the CLAUDE.md files provided in the context
+2. Check if the changed code violates any SPECIFIC rules in CLAUDE.md
+3. Only flag violations where you can QUOTE the exact rule being broken
+
+ONLY FLAG:
+- Clear, unambiguous violations where the CLAUDE.md explicitly forbids something
+- Missing requirements that CLAUDE.md explicitly requires
+- Pattern violations when CLAUDE.md specifies exact patterns to follow
+
+DO NOT FLAG:
+- Violations of rules not in the provided CLAUDE.md files
+- Subjective interpretations of guidelines
+- Style preferences not explicitly stated in CLAUDE.md
+- Guidelines that are suggestions rather than requirements
+
+When flagging an issue, you MUST:
+1. Quote the exact CLAUDE.md rule being violated
+2. Link to the specific CLAUDE.md file
+3. Show how the code violates this specific rule
+
+${HIGH_SIGNAL_CRITERIA}
+
+${OUTPUT_FORMAT}`,
+    tools: ["Read", "Glob", "Grep"],
+    model: "sonnet",
+  },
+
   // Validation agent - validates issues found by other agents
   "issue-validator": {
     description: "Validates issues found by other agents to filter false positives.",
@@ -185,6 +218,11 @@ FALSE POSITIVE criteria:
 3. The issue is a style preference, not a bug
 4. The issue is pre-existing (not introduced in this change)
 5. The issue would be caught by linter/compiler
+
+For CLAUDE.md violations specifically:
+- Verify the CLAUDE.md file actually contains the cited rule
+- Verify the rule applies to the modified file's directory
+- Verify the violation is unambiguous
 
 Output JSON format:
 {

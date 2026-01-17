@@ -1,0 +1,117 @@
+{
+  "timestamp": "2026-01-17T13:59:26+08:00",
+  "version": "1.0.0",
+  "project": {
+    "name": "codereview",
+    "description": "Multi-Agent Code Review - Claude Agent SDK multi-agent code review system",
+    "language": "TypeScript",
+    "framework": "Node.js",
+    "packageManager": "npm"
+  },
+  "structure": {
+    "type": "single-module",
+    "rootFiles": [
+      "package.json",
+      "tsconfig.json",
+      "Taskfile.yml",
+      "Dockerfile",
+      ".drone.yml"
+    ],
+    "sourceDir": "src",
+    "testPattern": "src/**/*.test.ts"
+  },
+  "modules": [
+    {
+      "name": "root",
+      "path": ".",
+      "claudeMdPath": "CLAUDE.md",
+      "entry": "src/index.ts",
+      "cli": "src/cli.ts",
+      "interfaces": [
+        "src/orchestrator.ts",
+        "src/agents.ts",
+        "src/formatters.ts",
+        "src/github.ts",
+        "src/config.ts"
+      ],
+      "tests": [
+        "src/orchestrator.test.ts",
+        "src/agents.test.ts",
+        "src/formatters.test.ts",
+        "src/github.test.ts",
+        "src/config.test.ts"
+      ],
+      "config": [
+        "package.json",
+        "tsconfig.json"
+      ]
+    }
+  ],
+  "coverage": {
+    "totalFiles": 12,
+    "scannedFiles": 12,
+    "percentage": 100,
+    "truncated": false,
+    "gaps": []
+  },
+  "ignored": {
+    "patterns": ["node_modules/**", ".git/**"],
+    "count": 1500,
+    "reason": "Dependencies and git internals"
+  },
+  "dependencies": {
+    "runtime": {
+      "@anthropic-ai/claude-agent-sdk": "^0.1.0"
+    },
+    "development": {
+      "@types/node": "^20.0.0",
+      "tsx": "^4.0.0",
+      "typescript": "^5.0.0",
+      "vitest": "^4.0.17"
+    }
+  },
+  "agents": {
+    "detection": [
+      {
+        "name": "security-reviewer",
+        "model": "sonnet",
+        "focus": "SQL/command injection, auth bypass, data exposure"
+      },
+      {
+        "name": "performance-reviewer",
+        "model": "sonnet",
+        "focus": "N+1 queries, memory leaks, O(n^2) algorithms"
+      },
+      {
+        "name": "quality-reviewer",
+        "model": "sonnet",
+        "focus": "Error handling, type safety, resource leaks"
+      },
+      {
+        "name": "bug-detector",
+        "model": "opus",
+        "focus": "Logic errors, null access, race conditions"
+      },
+      {
+        "name": "claudemd-reviewer",
+        "model": "sonnet",
+        "focus": "CLAUDE.md compliance checking"
+      }
+    ],
+    "validation": [
+      {
+        "name": "issue-validator",
+        "model": "opus",
+        "focus": "Filter false positives"
+      }
+    ]
+  },
+  "ci": {
+    "drone": ".drone.yml",
+    "harness": ".harness/pipeline.yaml"
+  },
+  "docker": {
+    "dockerfile": "Dockerfile",
+    "baseImage": "node:20-slim"
+  }
+}

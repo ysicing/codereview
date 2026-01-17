@@ -2,14 +2,21 @@
  * Tests for formatters.ts
  */
 import { describe, it, expect } from "vitest";
-import { toJson, toMarkdown, toTerminal } from "./formatters.js";
+import { toJson, toMarkdown, toTerminal, toGitHubComment } from "./formatters.js";
 import type { ReviewResult } from "./orchestrator.js";
 
 const createMockResult = (overrides: Partial<ReviewResult> = {}): ReviewResult => ({
   summary: "Test summary",
   issues: [],
   score: 85,
-  byAgent: {},
+  statistics: {
+    total: 0,
+    critical: 0,
+    high: 0,
+    medium: 0,
+    low: 0,
+    byAgent: {},
+  },
   ...overrides,
 });
 
@@ -153,5 +160,110 @@ describe("toTerminal", () => {
     });
     const output = toTerminal(result);
     expect(output).toContain("Issues (2)");
+  });
+});
+
+describe("toGitHubComment", () => {
+  it("should include title", () => {
+    const result = createMockResult();
+    const comment = toGitHubComment(result);
+    expect(comment).toContain("## Code review");
+  });
+
+  it("should show no issues message when empty", () => {
+    const result = createMockResult({ issues: [] });
+    const comment = toGitHubComment(result);
+    expect(comment).toContain("No issues found");
+    expect(comment).toContain("CLAUDE.md compliance");
+  });
+
+  it("should include issue count when issues exist", () => {
+    const result = createMockResult({
+      issues: [
+        { severity: "HIGH", category: "bug", description: "Bug 1" },
+        { severity: "MEDIUM", category: "security", description: "Security issue" },
+      ],
+    });
+    const comment = toGitHubComment(result);
+    expect(comment).toContain("Found 2 issues");
+  });
+
+  it("should include Claude Code signature", () => {
+    const result = createMockResult();
+    const comment = toGitHubComment(result);
+    expect(comment).toContain("Generated with [Claude Code]");
+  });
+
+  it("should include feedback request", () => {
+    const result = createMockResult();
+    const comment = toGitHubComment(result);
+    expect(comment).toContain("👍");
+    expect(comment).toContain("👎");
+  });
+
+  it("should format GitHub link when repo info provided", () => {
+    const result = createMockResult({
+      issues: [
+        {
+          severity: "HIGH",
+          category: "bug",
+          file: "src/main.ts",
+          line: 42,
+          description: "Bug here",
+        },
+      ],
+    });
+    const comment = toGitHubComment(
+      result,
+      { owner: "testowner", repo: "testrepo" },
+      "abc123def456789"
+    );
+    expect(comment).toContain("https://github.com/testowner/testrepo/blob/abc123def456789/src/main.ts#L42-L44");
+  });
+
+  it("should fallback to file path when no repo info", () => {
+    const result = createMockResult({
+      issues: [
+        {
+          severity: "HIGH",
+          category: "bug",
+          file: "src/main.ts",
+          line: 42,
+          description: "Bug here",
+        },
+      ],
+    });
+    const comment = toGitHubComment(result);
+    expect(comment).toContain("File: `src/main.ts:42`");
+  });
+
+  it("should include suggestions", () => {
+    const result = createMockResult({
+      issues: [
+        {
+          severity: "MEDIUM",
+          category: "bug",
+          description: "Bug",
+          suggestion: "Fix this specific bug",
+        },
+      ],
+    });
+    const comment = toGitHubComment(result);
+    expect(comment).toContain("**Suggestion:**");
+    expect(comment).toContain("Fix this specific bug");
+  });
+
+  it("should include category in parentheses", () => {
+    const result = createMockResult({
+      issues: [
+        {
+          severity: "HIGH",
+          category: "security",
+          description: "SQL injection vulnerability",
+        },
+      ],
+    });
+    const comment = toGitHubComment(result);
+    expect(comment).toContain("(security)");
   });
 });

@@ -9,14 +9,27 @@ export interface ReviewRequest {
   target: string;
   baseBranch?: string;
   aspects?: ("security" | "performance" | "quality" | "bugs")[];
+  // PR context for better review
+  prTitle?: string;
+  prBody?: string;
+  claudeMdFiles?: string[];
 }
 
 export interface ReviewResult {
   summary: string;
   issues: Issue[];
   score: number;
-  byAgent: Record<string, AgentResult>;
+  statistics: ReviewStatistics;
   duration?: number; // execution time in ms
+}
+
+export interface ReviewStatistics {
+  total: number;
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  byAgent: Record<string, number>;
 }
 
 export interface Issue {
@@ -24,16 +37,12 @@ export interface Issue {
   category: string;
   file?: string;
   line?: number;
+  endLine?: number; // for line ranges
   description: string;
   suggestion?: string;
   agent?: string; // which agent detected this issue
   confidence?: number;
-}
-
-export interface AgentResult {
-  agent: string;
-  issues: Issue[];
-  raw: string;
+  validated?: boolean; // whether issue passed validation
 }
 
 // Constants
@@ -55,24 +64,76 @@ PHASE 2: VALIDATION (CRITICAL)
 
 This two-phase approach ensures HIGH SIGNAL reviews with minimal false positives.
 
+**CRITICAL: We only want HIGH SIGNAL issues.** Flag issues where:
+- The code will fail to compile or parse (syntax errors, type errors, missing imports)
+- The code will definitely produce wrong results regardless of inputs (clear logic errors)
+- Clear, unambiguous CLAUDE.md violations where you can quote the exact rule being broken
+- Obvious security vulnerabilities with exploitable paths
+
+Do NOT flag:
+- Code style or quality concerns (unless explicitly required in CLAUDE.md)
+- Potential issues that depend on specific inputs or state
+- Subjective suggestions or improvements
+- Pre-existing issues not introduced in this change
+
+If you are not certain an issue is real, do not flag it. False positives erode trust.
+
 IMPORTANT RULES:
 1. Launch ALL detection agents in PARALLEL (not sequentially)
 2. After detection, launch validation agents for each issue
 3. Only include issues that pass validation
 4. If no issues pass validation, that's a GOOD result - return empty issues array
 
-Output format:
+**FINAL OUTPUT FORMAT (REQUIRED):**
+After all validation is complete, output ONLY a JSON object (no markdown code blocks, no extra text):
 {
-  "summary": "Brief summary of validated findings",
-  "issues": [...], // Only validated TRUE_POSITIVE issues
+  "summary": "1-2 sentence summary",
+  "issues": [
+    {
+      "severity": "CRITICAL|HIGH|MEDIUM|LOW",
+      "category": "bug|security|performance|quality",
+      "file": "path/to/file.ts",
+      "line": 42,
+      "description": "Brief description",
+      "suggestion": "Brief fix",
+      "agent": "agent-name"
+    }
+  ],
   "score": 85,
-  "byAgent": {...}
-}`;
+  "statistics": {
+    "total": 1,
+    "critical": 0,
+    "high": 1,
+    "medium": 0,
+    "low": 0,
+    "byAgent": {
+      "security-reviewer": 0,
+      "performance-reviewer": 0,
+      "quality-reviewer": 0,
+      "bug-detector": 1
+    }
+  }
+}
+
+CRITICAL OUTPUT RULES:
+- Each issue MUST include "agent" field (e.g., "security-reviewer", "bug-detector")
+- statistics.byAgent counts issues per agent (all agents, even with 0 issues)
+- Keep summary under 100 characters
+- Keep each description under 100 characters
+
+The score should be 0-100, where:
+- 100 = No issues found
+- 90-99 = Only LOW severity issues
+- 70-89 = MEDIUM severity issues
+- 50-69 = HIGH severity issues
+- 0-49 = CRITICAL severity issues`;
 
 export interface ReviewOptions {
   cwd?: string;
   lang?: "zh" | "en";
   verbose?: boolean;
+  repoInfo?: { owner: string; repo: string };
+  fullSha?: string;
 }
 
 export async function runReview(
@@ -104,6 +165,14 @@ export async function runReview(
     }
   }
 
+  // Add CLAUDE.md reviewer if CLAUDE.md files are present
+  if (request.claudeMdFiles && request.claudeMdFiles.length > 0) {
+    activeAgents["claudemd-reviewer"] = subAgents["claudemd-reviewer"];
+  }
+
+  // Always include the validator
+  activeAgents["issue-validator"] = subAgents["issue-validator"];
+
   // Build the review prompt
   let reviewTarget: string;
   switch (request.type) {
@@ -126,14 +195,42 @@ export async function runReview(
       break;
   }
 
+  // Build PR context section
+  let prContext = "";
+  if (request.prTitle) {
+    prContext += `\nPR Title: ${request.prTitle}`;
+  }
+  if (request.prBody) {
+    prContext += `\nPR Description: ${request.prBody.slice(0, 500)}${request.prBody.length > 500 ? "..." : ""}`;
+  }
+  if (request.claudeMdFiles && request.claudeMdFiles.length > 0) {
+    prContext += `\n\nRelevant CLAUDE.md files to check for compliance:`;
+    for (const file of request.claudeMdFiles) {
+      prContext += `\n- ${file}`;
+    }
+    prContext += `\n\nWhen checking CLAUDE.md compliance, read these files and verify violations against specific rules.`;
+  }
+
+  // Build list of agents to launch
+  const agentsToLaunch = aspects.map(a => `- ${agentMap[a]}`);
+  if (request.claudeMdFiles && request.claudeMdFiles.length > 0) {
+    agentsToLaunch.push("- claudemd-reviewer (CLAUDE.md compliance)");
+  }
+
   const prompt = `${reviewTarget}
+${prContext}
 
 ${langPrompt}
 
 Launch ALL of the following sub-agents IN PARALLEL (multiple Task tool calls in one response):
-${aspects.map(a => `- ${agentMap[a]}`).join("\n")}
+${agentsToLaunch.join("\n")}
 
-After all agents complete, aggregate results into JSON format.`;
+After all agents complete:
+1. For each issue found, validate it using the issue-validator agent
+2. Filter out any issues that fail validation
+3. Aggregate validated results into JSON format
+
+Remember: Only include HIGH SIGNAL issues that are definitely real problems.`;
 
   let resultText = "";
 
@@ -155,26 +252,27 @@ After all agents complete, aggregate results into JSON format.`;
   const agentStatus: Record<string, string> = {};
   activeAgentNames.forEach(name => agentStatus[name] = "pending");
 
-  for await (const message of response) {
-    // Track subagent progress - use type guard for safety
-    if (message.type === "system" && "subtype" in message) {
-      const msg = message as Record<string, unknown>;
-      const subtype = typeof msg.subtype === "string" ? msg.subtype : undefined;
-      const agentName = typeof msg.agent_name === "string" ? msg.agent_name : undefined;
-      if (subtype === "agent_start" && agentName) {
-        agentStatus[agentName] = "running";
-        console.error(`  ▶ [${agentName}] Started`);
-      } else if (subtype === "agent_stop" && agentName) {
-        agentStatus[agentName] = "done";
-        console.error(`  ✓ [${agentName}] Completed`);
+  try {
+    for await (const message of response) {
+      // Track subagent progress - use type guard for safety
+      if (message.type === "system" && "subtype" in message) {
+        const msg = message as Record<string, unknown>;
+        const subtype = typeof msg.subtype === "string" ? msg.subtype : undefined;
+        const agentName = typeof msg.agent_name === "string" ? msg.agent_name : undefined;
+        if (subtype === "agent_start" && agentName) {
+          agentStatus[agentName] = "running";
+          console.error(`  ▶ [${agentName}] Started`);
+        } else if (subtype === "agent_stop" && agentName) {
+          agentStatus[agentName] = "done";
+          console.error(`  ✓ [${agentName}] Completed`);
+        }
       }
-    }
 
-    // Check for tool_use to detect Task tool calls (subagent launches)
-    if (message.type === "assistant") {
-      const content = message.message.content;
-      if (Array.isArray(content)) {
-        for (const block of content) {
+      // Check for tool_use to detect Task tool calls (subagent launches)
+      if (message.type === "assistant") {
+        const content = message.message.content;
+        if (Array.isArray(content)) {
+          for (const block of content) {
           if (block.type === "tool_use" && block.name === "Task") {
             const input = block.input as { subagent_type?: string; description?: string };
             if (input.subagent_type) {
@@ -184,7 +282,7 @@ After all agents complete, aggregate results into JSON format.`;
           if (block.type === "text" && "text" in block) {
             resultText += block.text;
             if (verbose) {
-              console.error(`  [verbose] Text: ${block.text.slice(0, 100)}...`);
+              console.error(`  [verbose] Text chunk (${block.text.length} chars): ${block.text.slice(0, 200)}${block.text.length > 200 ? "..." : ""}`);
             }
           }
         }
@@ -196,6 +294,61 @@ After all agents complete, aggregate results into JSON format.`;
     if (message.type === "result") {
       const duration = Date.now() - startTime;
       console.error(`  ✓ Review completed in ${(duration / 1000).toFixed(1)}s`);
+      // Extract final result content - this is the authoritative response
+      const resultMsg = message as Record<string, unknown>;
+      if (verbose) {
+        console.error(`  [verbose] Result message keys: ${Object.keys(resultMsg).join(", ")}`);
+        console.error(`  [verbose] Accumulated text length: ${resultText.length}`);
+      }
+      // Try multiple possible field names for the result
+      let finalText: string | undefined;
+      if (typeof resultMsg.text === "string") {
+        finalText = resultMsg.text;
+      } else if (typeof resultMsg.result === "string") {
+        finalText = resultMsg.result;
+      } else if (typeof resultMsg.result === "object" && resultMsg.result !== null) {
+        // result might be an object, try to extract text from it
+        const resultObj = resultMsg.result as Record<string, unknown>;
+        if (typeof resultObj.text === "string") {
+          finalText = resultObj.text;
+        } else if (typeof resultObj.content === "string") {
+          finalText = resultObj.content;
+        }
+      } else if (typeof resultMsg.content === "string") {
+        finalText = resultMsg.content;
+      } else if (typeof resultMsg.output === "string") {
+        finalText = resultMsg.output;
+      } else if (Array.isArray(resultMsg.content)) {
+        // Handle content blocks array
+        const texts: string[] = [];
+        for (const block of resultMsg.content) {
+          if (typeof block === "object" && block !== null && "text" in block) {
+            texts.push((block as { text: string }).text);
+          }
+        }
+        if (texts.length > 0) {
+          finalText = texts.join("");
+        }
+      }
+      if (finalText && finalText.length > resultText.length) {
+        if (verbose) {
+          console.error(`  [verbose] Using result text (${finalText.length} chars) instead of accumulated (${resultText.length} chars)`);
+        }
+        resultText = finalText;
+      }
+    }
+  }
+  } catch (err) {
+    // Handle process exit errors gracefully - the review may have completed
+    if (verbose) {
+      console.error(`  [verbose] Caught error during review: ${(err as Error).message}`);
+    }
+    // If we have accumulated text, try to parse it anyway
+    if (resultText.length > 0) {
+      console.error(`  ⚠ Process error occurred but attempting to parse ${resultText.length} chars of accumulated results`);
+    } else {
+      // No results to parse, rethrow the error
+      throw err;
     }
   }
 
@@ -206,25 +359,74 @@ After all agents complete, aggregate results into JSON format.`;
 
 // Exported for testing
 export function parseResult(text: string): ReviewResult {
-  // Try to extract JSON from the response
+  // Strategy 1: Try to extract JSON from code block (most reliable)
   const jsonMatch = text.match(/```json\s*([\s\S]*?)\s*```/);
   if (jsonMatch) {
     try {
-      return JSON.parse(jsonMatch[1]);
+      const parsed = JSON.parse(jsonMatch[1]);
+      if (isValidReviewResult(parsed)) {
+        return normalizeResult(parsed);
+      }
     } catch (e) {
       console.error("Warning: Failed to parse JSON from code block:", (e as Error).message);
+      // Try to repair truncated JSON from code block
+      const repaired = repairTruncatedJson(jsonMatch[1]);
+      if (repaired) {
+        try {
+          const parsed = JSON.parse(repaired);
+          if (isValidReviewResult(parsed)) {
+            console.error("Info: Successfully repaired truncated JSON from code block");
+            return normalizeResult(parsed);
+          }
+        } catch {
+          // Repair didn't help
+        }
+      }
     }
   }
 
-  // Try direct JSON parse
+  // Strategy 2: Find balanced JSON object
   try {
-    const jsonStart = text.indexOf("{");
-    const jsonEnd = text.lastIndexOf("}");
-    if (jsonStart !== -1 && jsonEnd !== -1) {
-      return JSON.parse(text.slice(jsonStart, jsonEnd + 1));
+    const jsonStr = extractBalancedJson(text);
+    if (jsonStr) {
+      const parsed = JSON.parse(jsonStr);
+      if (isValidReviewResult(parsed)) {
+        return normalizeResult(parsed);
+      }
     }
   } catch (e) {
-    console.error("Warning: Failed to parse JSON directly:", (e as Error).message);
+    console.error("Warning: Failed to parse balanced JSON:", (e as Error).message);
+  }
+
+  // Strategy 3: Direct JSON parse from first { to last }
+  const jsonStart = text.indexOf("{");
+  const jsonEnd = text.lastIndexOf("}");
+
+  if (jsonStart !== -1 && jsonEnd !== -1 && jsonEnd > jsonStart) {
+    try {
+      const parsed = JSON.parse(text.slice(jsonStart, jsonEnd + 1));
+      if (isValidReviewResult(parsed)) {
+        return normalizeResult(parsed);
+      }
+    } catch (e) {
+      console.error("Warning: Failed to parse JSON directly:", (e as Error).message);
+    }
+  }
+
+  // Strategy 4: Try to repair truncated JSON
+  if (jsonStart !== -1) {
+    const repaired = repairTruncatedJson(text.slice(jsonStart));
+    if (repaired) {
+      try {
+        const parsed = JSON.parse(repaired);
+        if (isValidReviewResult(parsed)) {
+          console.error("Info: Successfully repaired truncated JSON");
+          return normalizeResult(parsed);
+        }
+      } catch {
+        // Repair didn't help
+      }
+    }
   }
 
   // Default result with warning
@@ -233,6 +435,165 @@ export function parseResult(text: string): ReviewResult {
     summary: `解析失败。原始响应: ${text.slice(0, FALLBACK_SUMMARY_LENGTH)}`,
     issues: [],
     score: FALLBACK_SCORE,
+    statistics: {
+      total: 0,
+      critical: 0,
+      high: 0,
+      medium: 0,
+      low: 0,
+      byAgent: {},
+    },
+  };
+}
+
+// Normalize result to ensure statistics is properly computed from issues
+function normalizeResult(parsed: Record<string, unknown>): ReviewResult {
+  const issues = parsed.issues as Issue[];
+
+  // Compute statistics from issues
+  const statistics: ReviewStatistics = {
+    total: issues.length,
+    critical: issues.filter(i => i.severity?.toUpperCase() === "CRITICAL").length,
+    high: issues.filter(i => i.severity?.toUpperCase() === "HIGH").length,
+    medium: issues.filter(i => i.severity?.toUpperCase() === "MEDIUM").length,
+    low: issues.filter(i => i.severity?.toUpperCase() === "LOW").length,
     byAgent: {},
   };
+
+  // Count issues by agent
+  for (const issue of issues) {
+    const agent = issue.agent ?? "unknown";
+    statistics.byAgent[agent] = (statistics.byAgent[agent] ?? 0) + 1;
+  }
+
+  // Merge with any provided statistics (prefer computed values)
+  const providedStats = parsed.statistics as Partial<ReviewStatistics> | undefined;
+  if (providedStats?.byAgent) {
+    // Keep agents with 0 issues from the model's output
+    for (const [agent, count] of Object.entries(providedStats.byAgent)) {
+      if (!(agent in statistics.byAgent)) {
+        statistics.byAgent[agent] = count as number;
+      }
+    }
+  }
+
+  return {
+    summary: parsed.summary as string,
+    issues,
+    score: parsed.score as number,
+    statistics,
+  };
+}
+
+// Try to repair truncated JSON by closing open structures
+function repairTruncatedJson(text: string): string | null {
+  // Find what's open and needs closing
+  let inString = false;
+  let escape = false;
+  const stack: string[] = [];
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+
+    if (escape) {
+      escape = false;
+      continue;
+    }
+
+    if (char === "\\") {
+      escape = true;
+      continue;
+    }
+
+    if (char === '"' && !escape) {
+      inString = !inString;
+      continue;
+    }
+
+    if (inString) continue;
+
+    if (char === "{") stack.push("}");
+    else if (char === "[") stack.push("]");
+    else if (char === "}" || char === "]") {
+      if (stack.length > 0 && stack[stack.length - 1] === char) {
+        stack.pop();
+      }
+    }
+  }
+
+  if (stack.length === 0) return null; // Already balanced
+
+  // Try to close the JSON
+  let repaired = text;
+
+  // If we're in a string, close it first
+  if (inString) {
+    // Truncate to last complete property
+    const lastQuote = repaired.lastIndexOf('"');
+    const lastColon = repaired.lastIndexOf(":");
+    if (lastColon > lastQuote) {
+      // We're in a value string, try to close it
+      repaired += '"';
+    } else {
+      // Malformed, can't repair easily
+      return null;
+    }
+  }
+
+  // Close all open brackets
+  repaired += stack.reverse().join("");
+
+  return repaired;
+}
+
+// Validate that parsed object has required ReviewResult fields
+function isValidReviewResult(obj: unknown): obj is Record<string, unknown> & { summary: string; issues: Issue[]; score: number } {
+  if (typeof obj !== "object" || obj === null) return false;
+  const r = obj as Record<string, unknown>;
+  return (
+    typeof r.summary === "string" &&
+    Array.isArray(r.issues) &&
+    typeof r.score === "number"
+  );
+}
+
+// Extract first balanced JSON object from text
+function extractBalancedJson(text: string): string | null {
+  const start = text.indexOf("{");
+  if (start === -1) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+
+  for (let i = start; i < text.length; i++) {
+    const char = text[i];
+
+    if (escape) {
+      escape = false;
+      continue;
+    }
+
+    if (char === "\\") {
+      escape = true;
+      continue;
+    }
+
+    if (char === '"') {
+      inString = !inString;
+      continue;
+    }
+
+    if (inString) continue;
+
+    if (char === "{") depth++;
+    else if (char === "}") {
+      depth--;
+      if (depth === 0) {
+        return text.slice(start, i + 1);
+      }
+    }
+  }
+
+  return null; // Unbalanced
 }

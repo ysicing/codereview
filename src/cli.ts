@@ -8,7 +8,16 @@ import { writeFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { loadConfig, applyConfig } from "./config.js";
 import { runReview, type ReviewRequest } from "./orchestrator.js";
-import { toJson, toMarkdown, toTerminal } from "./formatters.js";
+import { toJson, toMarkdown, toTerminal, toGitHubComment } from "./formatters.js";
+import {
+  isGhAvailable,
+  getCurrentPR,
+  checkPREligibility,
+  postPRComment,
+  discoverClaudeMdFiles,
+  getRepoInfo,
+  getFullSHA,
+} from "./github.js";
 
 // Get version from package.json
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -30,6 +39,8 @@ const { values, positionals } = parseArgs({
     lang: { type: "string", short: "l", default: "zh" },
     verbose: { type: "boolean", short: "v", default: false },
     version: { type: "boolean", short: "V", default: false },
+    comment: { type: "boolean", short: "c", default: false },
+    force: { type: "boolean", default: false },
   },
   allowPositionals: true,
 });
@@ -56,6 +67,8 @@ Options:
   -a, --aspects <list>    Comma-separated aspects: security,performance,quality,bugs
                           (default: all)
   -l, --lang <lang>       Output language: zh, en (default: zh)
+  -c, --comment           Post review as GitHub PR comment (requires gh CLI)
+  --force                 Skip PR eligibility check (draft, closed, already reviewed)
   -v, --verbose           Show detailed progress
   -V, --version           Show version
   -h, --help              Show this help
@@ -67,6 +80,7 @@ Configuration:
 Examples:
   codereview pr                                    # Review PR against main
   codereview pr --base develop                     # Review PR against develop
+  codereview pr --comment                          # Review and post to GitHub PR
   codereview files src/auth.ts src/api.ts          # Review specific files
   codereview dir src/ --aspects security,bugs      # Security and bug review only
   codereview pr -s review.md                       # Terminal + save markdown
@@ -98,16 +112,62 @@ const lang = (values.lang === "en" ? "en" : "zh") as "zh" | "en";
 
 // Build request
 let request: ReviewRequest;
+let prNumber: number | undefined;
+let prTitle: string | undefined;
+let prBody: string | undefined;
+let claudeMdFiles: string[] = [];
+let repoInfo: { owner: string; repo: string } | null = null;
+let fullSha: string = "";
 
 switch (command) {
-  case "pr":
+  case "pr": {
+    // Check gh CLI availability for PR commands
+    if (values.comment && !isGhAvailable()) {
+      console.error("Error: --comment requires GitHub CLI (gh) to be installed and authenticated.");
+      console.error("Install: https://cli.github.com/");
+      process.exit(1);
+    }
+
+    // Get current PR info
+    const pr = getCurrentPR();
+    if (pr) {
+      prNumber = pr.number;
+      prTitle = pr.title;
+      prBody = pr.body;
+      claudeMdFiles = discoverClaudeMdFiles(pr.changedFiles);
+      repoInfo = getRepoInfo();
+      fullSha = getFullSHA();
+
+      // Check PR eligibility unless --force
+      if (!values.force) {
+        const eligibility = checkPREligibility(pr);
+        if (!eligibility.eligible) {
+          console.error(`Skipping review: ${eligibility.reason}`);
+          process.exit(0);
+        }
+      }
+
+      console.error(`PR #${pr.number}: ${pr.title}`);
+      console.error(`Base: ${pr.baseRef}, Changes: +${pr.additions}/-${pr.deletions}`);
+      if (claudeMdFiles.length > 0) {
+        console.error(`CLAUDE.md files: ${claudeMdFiles.join(", ")}`);
+      }
+    } else if (values.comment) {
+      console.error("Error: --comment requires an active PR on the current branch.");
+      process.exit(1);
+    }
+
     request = {
       type: "pr",
       target: "current",
       baseBranch: values.base,
       aspects,
+      prTitle,
+      prBody,
+      claudeMdFiles,
     };
     break;
+  }
 
   case "files":
   case "file":
@@ -145,29 +205,38 @@ try {
     cwd: resolve("."),
     lang,
     verbose: values.verbose,
+    repoInfo: repoInfo ?? undefined,
+    fullSha,
   });
 
   // Show statistics
-  const stats = {
-    critical: result.issues.filter((i) => i.severity?.toUpperCase() === "CRITICAL").length,
-    high: result.issues.filter((i) => i.severity?.toUpperCase() === "HIGH").length,
-    medium: result.issues.filter((i) => i.severity?.toUpperCase() === "MEDIUM").length,
-    low: result.issues.filter((i) => i.severity?.toUpperCase() === "LOW").length,
-  };
+  const stats = result.statistics;
 
   console.error(`\nStatistics:`);
-  console.error(`  Total issues: ${result.issues.length}`);
+  console.error(`  Total issues: ${stats.total}`);
   console.error(`  CRITICAL: ${stats.critical}, HIGH: ${stats.high}, MEDIUM: ${stats.medium}, LOW: ${stats.low}`);
   if (result.duration) {
     console.error(`  Duration: ${(result.duration / 1000).toFixed(1)}s`);
   }
-  if (Object.keys(result.byAgent).length > 0) {
+  if (Object.keys(stats.byAgent).length > 0) {
     console.error(`  By agent:`);
-    for (const [agent, data] of Object.entries(result.byAgent)) {
-      console.error(`    - ${agent}: ${data.issues?.length ?? 0} issues`);
+    for (const [agent, count] of Object.entries(stats.byAgent)) {
+      console.error(`    - ${agent}: ${count} issues`);
     }
   }
   console.error("");
+
+  // Post to GitHub if --comment flag is set
+  if (values.comment && prNumber) {
+    const commentBody = toGitHubComment(result, repoInfo, fullSha);
+    console.error("Posting review to GitHub PR...");
+    const success = postPRComment(prNumber, commentBody);
+    if (success) {
+      console.error(`✓ Review posted to PR #${prNumber}`);
+    } else {
+      console.error("✗ Failed to post review to PR");
+    }
+  }
 
   // Format output
   const formatters: Record<string, (r: typeof result) => string> = {
