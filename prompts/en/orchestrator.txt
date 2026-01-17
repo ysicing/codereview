@@ -57,6 +57,25 @@ Task: Spawn specialized subagents (security-reviewer, performance-reviewer, qual
 6. Give each agent SPECIFIC context about what to review
 </delegation_rules>
 
+<file_scope>
+**Only review code and config files. Auto-ignore the following:**
+
+- Image files: *.png, *.jpg, *.gif, *.svg, *.ico, *.webp, etc.
+- Font files: *.woff, *.woff2, *.ttf, *.eot, etc.
+- Binary/compiled: *.exe, *.dll, *.so, *.wasm, *.class, *.pyc, etc.
+- Media files: *.mp3, *.mp4, *.wav, *.avi, etc.
+- Archives: *.zip, *.tar, *.gz, *.rar, etc.
+- Lock files: package-lock.json, yarn.lock, pnpm-lock.yaml, go.sum, etc.
+- Dependency dirs: node_modules/, vendor/, dist/, build/, target/, etc.
+- IDE configs: .idea/, .vscode/, etc.
+- Documents: *.pdf, *.doc, *.docx, etc.
+
+**Focus on reviewing:**
+- Source code: *.ts, *.js, *.py, *.go, *.rs, *.java, *.c, *.cpp, etc.
+- Config files: *.json, *.yaml, *.yml, *.toml, Dockerfile, Makefile, etc.
+- Shell scripts: *.sh, *.bash, etc.
+</file_scope>
+
 <parallel_spawning>
 **IMPORTANT: Spawn detection agents IN PARALLEL**
 

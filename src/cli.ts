@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, applyConfig } from "./config.js";
 import { runReview, type ReviewRequest } from "./orchestrator.js";
 import { toJson, toMarkdown, toTerminal, toGitHubComment } from "./formatters.js";
+import { parsePatterns } from "./filters.js";
 import {
   isGhAvailable,
   getCurrentPR,
@@ -37,6 +38,8 @@ const { values, positionals } = parseArgs({
     base: { type: "string", short: "b", default: "main" },
     aspects: { type: "string", short: "a" },
     lang: { type: "string", short: "l", default: "zh" },
+    include: { type: "string", short: "i" },
+    exclude: { type: "string", short: "e" },
     verbose: { type: "boolean", short: "v", default: false },
     version: { type: "boolean", short: "V", default: false },
     comment: { type: "boolean", short: "c", default: false },
@@ -67,11 +70,18 @@ Options:
   -a, --aspects <list>    Comma-separated aspects: security,performance,quality,bugs
                           (default: all)
   -l, --lang <lang>       Output language: zh, en (default: zh)
+  -i, --include <list>    Only review files matching patterns (comma-separated globs)
+  -e, --exclude <list>    Exclude files matching patterns (comma-separated globs)
   -c, --comment           Post review as GitHub PR comment (requires gh CLI)
   --force                 Skip PR eligibility check (draft, closed, already reviewed)
   -v, --verbose           Show detailed progress
   -V, --version           Show version
   -h, --help              Show this help
+
+File Filters:
+  By default, only code and config files are reviewed. Binary files, images,
+  fonts, lock files, and build output are automatically ignored by the AI.
+  Use --include/--exclude to override if needed.
 
 Configuration:
   1. Environment variables: ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL
@@ -83,6 +93,7 @@ Examples:
   codereview pr --comment                          # Review and post to GitHub PR
   codereview files src/auth.ts src/api.ts          # Review specific files
   codereview dir src/ --aspects security,bugs      # Security and bug review only
+  codereview pr -e "**/test/**"                    # Exclude test files
   codereview pr -s review.md                       # Terminal + save markdown
   codereview pr -o review.json -f json             # Save as JSON only
 `);
@@ -109,6 +120,10 @@ const aspects: Aspect[] | undefined = values.aspects?.trim()
 
 // Parse language
 const lang = (values.lang === "en" ? "en" : "zh") as "zh" | "en";
+
+// Parse file filters (optional overrides)
+const includePatterns = values.include ? parsePatterns(values.include) : undefined;
+const excludePatterns = values.exclude ? parsePatterns(values.exclude) : undefined;
 
 // Build request
 let request: ReviewRequest;
@@ -165,6 +180,8 @@ switch (command) {
       prTitle,
       prBody,
       claudeMdFiles,
+      include: includePatterns,
+      exclude: excludePatterns,
     };
     break;
   }
@@ -179,6 +196,8 @@ switch (command) {
       type: "files",
       target: JSON.stringify(args), // Use JSON array to preserve filenames with spaces
       aspects,
+      include: includePatterns,
+      exclude: excludePatterns,
     };
     break;
 
@@ -188,6 +207,8 @@ switch (command) {
       type: "directory",
       target: args[0] ?? ".",
       aspects,
+      include: includePatterns,
+      exclude: excludePatterns,
     };
     break;
 

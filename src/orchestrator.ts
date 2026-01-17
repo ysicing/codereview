@@ -4,6 +4,7 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { getSubAgents, MODEL_NAMES, type AgentDefinition } from "./agents.js";
 import { loadPrompt, type PromptLang } from "./prompts.js";
+import { buildFilterInstructions, type FileFilter } from "./filters.js";
 
 export interface ReviewRequest {
   type: "pr" | "files" | "directory";
@@ -14,6 +15,9 @@ export interface ReviewRequest {
   prTitle?: string;
   prBody?: string;
   claudeMdFiles?: string[];
+  // File filtering
+  include?: string[];
+  exclude?: string[];
 }
 
 export interface ReviewResult {
@@ -139,6 +143,13 @@ export async function runReview(
     prContext += `\n\nWhen checking CLAUDE.md compliance, read these files and verify violations against specific rules.`;
   }
 
+  // Build file filter instructions
+  const fileFilter: FileFilter = {
+    include: request.include,
+    exclude: request.exclude,
+  };
+  const filterInstructions = buildFilterInstructions(fileFilter);
+
   // Build list of agents to launch
   const agentsToLaunch = aspects.map(a => `- ${agentMap[a]}`);
   if (request.claudeMdFiles && request.claudeMdFiles.length > 0) {
@@ -147,6 +158,8 @@ export async function runReview(
 
   const prompt = `${reviewTarget}
 ${prContext}
+
+${filterInstructions}
 
 ${langPrompt}
 

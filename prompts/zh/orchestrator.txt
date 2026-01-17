@@ -57,6 +57,25 @@ Task: 生成专业子代理（security-reviewer、performance-reviewer、quality
 6. 给每个代理关于审查内容的具体上下文
 </delegation_rules>
 
+<file_scope>
+**只审查代码和配置文件，自动忽略以下内容：**
+
+- 图片文件：*.png, *.jpg, *.gif, *.svg, *.ico, *.webp 等
+- 字体文件：*.woff, *.woff2, *.ttf, *.eot 等
+- 二进制/编译文件：*.exe, *.dll, *.so, *.wasm, *.class, *.pyc 等
+- 媒体文件：*.mp3, *.mp4, *.wav, *.avi 等
+- 压缩包：*.zip, *.tar, *.gz, *.rar 等
+- 锁文件：package-lock.json, yarn.lock, pnpm-lock.yaml, go.sum 等
+- 依赖目录：node_modules/, vendor/, dist/, build/, target/ 等
+- IDE 配置：.idea/, .vscode/ 等
+- 文档文件：*.pdf, *.doc, *.docx 等
+
+**专注审查：**
+- 源代码：*.ts, *.js, *.py, *.go, *.rs, *.java, *.c, *.cpp 等
+- 配置文件：*.json, *.yaml, *.yml, *.toml, Dockerfile, Makefile 等
+- Shell 脚本：*.sh, *.bash 等
+</file_scope>
+
 <parallel_spawning>
 **重要：并行生成检测代理**
 

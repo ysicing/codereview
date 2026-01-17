@@ -6,7 +6,9 @@
 
 - **多代理并行评审** - 安全、性能、质量、Bug 四维度并行检测
 - **两阶段验证** - 检测 + 验证，过滤假阳性
+- **智能文件过滤** - 自动忽略图片、二进制、锁文件等，专注代码评审
 - **CLAUDE.md 合规检查** - 自动发现并检查项目规范
+- **多语言支持** - 中英文输出，提示词分离维护
 - **GitHub 集成** - 支持直接发布评审到 PR
 - **PR 资格检查** - 自动跳过 draft、closed、已审查的 PR
 - **多种输出格式** - Terminal、Markdown、JSON、GitHub Comment
@@ -164,10 +166,35 @@ codereview pr --comment --force
 | `-b, --base` | PR 对比分支 | main |
 | `-a, --aspects` | 评审维度（逗号分隔） | 全部 |
 | `-l, --lang` | 输出语言：zh/en | zh |
+| `-i, --include` | 只评审匹配的文件（glob 模式） | - |
+| `-e, --exclude` | 排除匹配的文件（glob 模式） | - |
 | `-c, --comment` | 发布评审到 GitHub PR | false |
 | `--force` | 跳过 PR 资格检查 | false |
 | `-v, --verbose` | 显示详细进度 | false |
 | `-V, --version` | 显示版本号 | - |
+
+### 文件过滤
+
+默认情况下，AI 只评审代码和配置文件，自动忽略：
+
+- **图片**：*.png, *.jpg, *.gif, *.svg, *.ico 等
+- **字体**：*.woff, *.ttf, *.eot 等
+- **二进制**：*.exe, *.dll, *.so, *.wasm 等
+- **锁文件**：package-lock.json, yarn.lock, go.sum 等
+- **依赖目录**：node_modules/, vendor/, dist/, build/ 等
+
+可用 `--include` 和 `--exclude` 覆盖默认行为：
+
+```bash
+# 只评审 Go 文件
+codereview pr -i "*.go"
+
+# 排除测试文件
+codereview pr -e "**/test/**,**/*_test.go"
+
+# 只评审 TypeScript，排除测试
+codereview pr -i "*.ts,*.tsx" -e "**/*.test.ts"
+```
 
 ## PR 资格检查
 
