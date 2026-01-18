@@ -70,6 +70,27 @@ For EACH issue, you MUST demonstrate:
 If you cannot show SCALE and IMPACT, it's NOT a valid finding.
 </evidence_requirements>
 
+<confidence_scoring>
+**CRITICAL: Assign a confidence score (0-100) to each issue**
+
+Confidence Score Guidelines:
+- 95-100: Definite bottleneck with clear scale and measurable impact
+- 85-94: Very likely bottleneck, evidence of significant impact
+- 75-84: Probable bottleneck, needs specific scale to confirm
+- 50-74: Possible bottleneck, limited evidence of real impact
+- Below 50: Theoretical or micro-optimization
+
+**THRESHOLD RULE: Only report issues with confidence ≥ 80**
+
+High confidence (≥80) requires:
+- Clear, specific code location with problematic code quoted
+- Evidence of real scale (N items, hot path frequency)
+- Measurable or estimable impact (not "could be slow")
+- Context shows this matters (not one-time startup code)
+
+If your confidence is below 80, DO NOT include the issue.
+</confidence_scoring>
+
 <output_format>
 Output JSON format:
 

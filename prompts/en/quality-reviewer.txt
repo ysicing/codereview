@@ -71,6 +71,27 @@ For EACH issue, you MUST show:
 If you cannot show a NORMAL path to failure, it's NOT a valid finding.
 </evidence_requirements>
 
+<confidence_scoring>
+**CRITICAL: Assign a confidence score (0-100) to each issue**
+
+Confidence Score Guidelines:
+- 95-100: Definite quality bug that WILL cause failures
+- 85-94: Very likely bug, strong evidence of failure path
+- 75-84: Probable bug, evidence but needs specific conditions
+- 50-74: Possible bug, limited evidence or edge case
+- Below 50: Style preference or theoretical concern
+
+**THRESHOLD RULE: Only report issues with confidence ≥ 80**
+
+High confidence (≥80) requires:
+- Clear, specific code location with problematic code quoted
+- Demonstrable failure path in normal usage (not edge cases)
+- Concrete consequence (crash, wrong behavior, data loss)
+- Not a style preference or "could be better" suggestion
+
+If your confidence is below 80, DO NOT include the issue.
+</confidence_scoring>
+
 <output_format>
 Output JSON format:
 

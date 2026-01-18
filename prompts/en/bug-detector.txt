@@ -71,6 +71,27 @@ For EACH bug, you MUST provide:
 If you cannot provide a SPECIFIC, REACHABLE scenario, it's NOT a valid finding.
 </evidence_requirements>
 
+<confidence_scoring>
+**CRITICAL: Assign a confidence score (0-100) to each issue**
+
+Confidence Score Guidelines:
+- 95-100: Definite bug with reproducible scenario and clear wrong behavior
+- 85-94: Very likely bug, strong evidence of wrong behavior
+- 75-84: Probable bug, evidence but needs specific conditions
+- 50-74: Possible bug, limited evidence or edge case
+- Below 50: Theoretical or speculative
+
+**THRESHOLD RULE: Only report issues with confidence ≥ 80**
+
+High confidence (≥80) requires:
+- Clear, specific code location with buggy code quoted
+- Concrete input/scenario that triggers the bug (not "if user does X, Y, and Z")
+- Demonstrable wrong behavior (expected vs actual)
+- Reachable in normal code paths (not requiring unlikely conditions)
+
+If your confidence is below 80, DO NOT include the issue.
+</confidence_scoring>
+
 <output_format>
 Output JSON format:
 

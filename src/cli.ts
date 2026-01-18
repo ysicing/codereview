@@ -44,6 +44,7 @@ const { values, positionals } = parseArgs({
     version: { type: "boolean", short: "V", default: false },
     comment: { type: "boolean", short: "c", default: false },
     force: { type: "boolean", default: false },
+    "default-sonnet-model": { type: "boolean", default: false },
   },
   allowPositionals: true,
 });
@@ -68,12 +69,13 @@ Options:
   -s, --save <file>       Save to file while also showing terminal output
   -b, --base <branch>     Base branch for PR diff (default: main)
   -a, --aspects <list>    Comma-separated aspects: security,performance,quality,bugs
-                          (default: all)
+                          (default: security,performance,quality,bugs)
   -l, --lang <lang>       Output language: zh, en (default: zh)
   -i, --include <list>    Only review files matching patterns (comma-separated globs)
   -e, --exclude <list>    Exclude files matching patterns (comma-separated globs)
   -c, --comment           Post review as GitHub PR comment (requires gh CLI)
   --force                 Skip PR eligibility check (draft, closed, already reviewed)
+  --default-sonnet-model  Use Sonnet for all agents (faster, lower cost)
   -v, --verbose           Show detailed progress
   -V, --version           Show version
   -h, --help              Show this help
@@ -220,6 +222,9 @@ switch (command) {
 // Run review
 console.error(`codereview v${VERSION}`);
 console.error(`Aspects: ${aspects?.join(", ") ?? "all"}`);
+if (values["default-sonnet-model"]) {
+  console.error(`Mode: all Sonnet (faster, lower cost)`);
+}
 
 try {
   const result = await runReview(request, {
@@ -228,6 +233,7 @@ try {
     verbose: values.verbose,
     repoInfo: repoInfo ?? undefined,
     fullSha,
+    defaultSonnetModel: values["default-sonnet-model"],
   });
 
   // Show statistics

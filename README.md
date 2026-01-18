@@ -164,12 +164,13 @@ codereview pr --comment --force
 | `-o, --output` | 仅输出到文件（不显示终端） | - |
 | `-s, --save` | 终端显示 + 同时保存到文件 | - |
 | `-b, --base` | PR 对比分支 | main |
-| `-a, --aspects` | 评审维度（逗号分隔） | 全部 |
+| `-a, --aspects` | 评审维度（逗号分隔）：security,performance,quality,bugs | security,performance,quality,bugs |
 | `-l, --lang` | 输出语言：zh/en | zh |
 | `-i, --include` | 只评审匹配的文件（glob 模式） | - |
 | `-e, --exclude` | 排除匹配的文件（glob 模式） | - |
 | `-c, --comment` | 发布评审到 GitHub PR | false |
 | `--force` | 跳过 PR 资格检查 | false |
+| `--default-sonnet-model` | 全部代理使用 Sonnet（更快、更便宜） | false |
 | `-v, --verbose` | 显示详细进度 | false |
 | `-V, --version` | 显示版本号 | - |
 

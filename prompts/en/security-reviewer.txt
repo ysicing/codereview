@@ -69,6 +69,27 @@ For EACH issue, you MUST provide:
 If you cannot provide ALL of these, it's NOT a valid finding.
 </evidence_requirements>
 
+<confidence_scoring>
+**CRITICAL: Assign a confidence score (0-100) to each issue**
+
+Confidence Score Guidelines:
+- 95-100: Definite vulnerability with clear exploit path and evidence
+- 85-94: Very likely vulnerability, strong evidence but minor uncertainty
+- 75-84: Probable vulnerability, good evidence but needs context
+- 50-74: Possible vulnerability, limited evidence
+- Below 50: Theoretical or speculative
+
+**THRESHOLD RULE: Only report issues with confidence ≥ 80**
+
+High confidence (≥80) requires:
+- Clear, specific code location with vulnerable code quoted
+- Demonstrable attack vector that doesn't require unlikely conditions
+- Real impact (not just "could potentially cause issues")
+- Not a pre-existing issue or theoretical concern
+
+If your confidence is below 80, DO NOT include the issue.
+</confidence_scoring>
+
 <output_format>
 Output JSON format:
 

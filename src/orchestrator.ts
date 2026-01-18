@@ -69,13 +69,14 @@ export interface ReviewOptions {
   verbose?: boolean;
   repoInfo?: { owner: string; repo: string };
   fullSha?: string;
+  defaultSonnetModel?: boolean;
 }
 
 export async function runReview(
   request: ReviewRequest,
   options: ReviewOptions = {}
 ): Promise<ReviewResult> {
-  const { cwd, lang = "zh", verbose = false } = options;
+  const { cwd, lang = "zh", verbose = false, defaultSonnetModel = false } = options;
   const startTime = Date.now();
   const aspects = request.aspects ?? ["security", "performance", "quality", "bugs"];
   const workingDir = cwd ?? process.cwd();
@@ -98,6 +99,7 @@ export async function runReview(
 
   // Filter agents based on requested aspects
   const activeAgents: Record<string, AgentDefinition> = {};
+
   for (const aspect of aspects) {
     const agentName = agentMap[aspect];
     if (agentName && subAgents[agentName]) {
@@ -110,8 +112,15 @@ export async function runReview(
     activeAgents["claudemd-reviewer"] = subAgents["claudemd-reviewer"];
   }
 
-  // Always include the validator
+  // Always include validator
   activeAgents["issue-validator"] = subAgents["issue-validator"];
+
+  // Override models to sonnet if defaultSonnetModel is enabled
+  if (defaultSonnetModel) {
+    for (const name of Object.keys(activeAgents)) {
+      activeAgents[name] = { ...activeAgents[name], model: "sonnet" };
+    }
+  }
 
   // Build the review prompt
   let reviewTarget: string;
@@ -164,6 +173,12 @@ export async function runReview(
     agentsToLaunch.push("- claudemd-reviewer (CLAUDE.md compliance)");
   }
 
+  // Validation instructions
+  const validationInstructions = `After all agents complete:
+1. For each issue found, validate it using the issue-validator agent
+2. Filter out any issues that fail validation
+3. Aggregate validated results into JSON format`;
+
   const prompt = `${reviewTarget}
 ${prContext}
 
@@ -174,10 +189,7 @@ ${langPrompt}
 Launch ALL of the following sub-agents IN PARALLEL (multiple Task tool calls in one response):
 ${agentsToLaunch.join("\n")}
 
-After all agents complete:
-1. For each issue found, validate it using the issue-validator agent
-2. Filter out any issues that fail validation
-3. Aggregate validated results into JSON format
+${validationInstructions}
 
 Remember: Only include HIGH SIGNAL issues that are definitely real problems.`;
 
@@ -188,6 +200,7 @@ Remember: Only include HIGH SIGNAL issues that are definitely real problems.`;
     prompt,
     options: {
       model: MODEL_NAMES.sonnet,
+      settingSources: ["user", "project", "local"],
       systemPrompt: ORCHESTRATOR_PROMPT,
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
