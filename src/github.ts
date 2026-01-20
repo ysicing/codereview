@@ -65,6 +65,36 @@ export function getCurrentPR(): PRInfo | null {
 }
 
 /**
+ * Get PR info from a GitHub PR URL or owner/repo#number format.
+ * @param urlOrRef - PR URL (https://github.com/owner/repo/pull/123) or owner/repo#123
+ */
+export function getPRFromUrl(urlOrRef: string): PRInfo | null {
+  try {
+    const json = execFileSync(
+      "gh",
+      ["pr", "view", urlOrRef, "--json", "number,title,body,state,isDraft,baseRefName,headRefName,url,additions,deletions,files"],
+      { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] }
+    );
+    const data = JSON.parse(json);
+    return {
+      number: data.number,
+      title: data.title,
+      body: data.body || "",
+      state: data.state,
+      isDraft: data.isDraft,
+      baseRef: data.baseRefName,
+      headRef: data.headRefName,
+      url: data.url,
+      additions: data.additions,
+      deletions: data.deletions,
+      changedFiles: data.files?.map((f: { path: string }) => f.path) || [],
+    };
+  } catch (error) {
+    return null;
+  }
+}
+
+/**
  * Check if Claude has already commented on this PR.
  */
 export function hasClaudeComment(prNumber: number): boolean {

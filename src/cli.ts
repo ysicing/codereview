@@ -13,6 +13,7 @@ import { parsePatterns } from "./filters.js";
 import {
   isGhAvailable,
   getCurrentPR,
+  getPRFromUrl,
   checkPREligibility,
   postPRComment,
   discoverClaudeMdFiles,
@@ -45,6 +46,7 @@ const { values, positionals } = parseArgs({
     comment: { type: "boolean", short: "c", default: false },
     force: { type: "boolean", default: false },
     "default-sonnet-model": { type: "boolean", default: false },
+    url: { type: "string", short: "u" },
   },
   allowPositionals: true,
 });
@@ -60,6 +62,7 @@ Multi-agent Code Review CLI
 
 Usage:
   codereview pr [--base <branch>]           Review PR diff
+  codereview pr --url <url>                  Review PR from GitHub URL
   codereview files <file1> [file2...]       Review specific files
   codereview dir <directory>                Review entire directory
 
@@ -68,6 +71,7 @@ Options:
   -o, --output <file>     Output file only (no terminal output)
   -s, --save <file>       Save to file while also showing terminal output
   -b, --base <branch>     Base branch for PR diff (default: main)
+  -u, --url <url>         GitHub PR URL or owner/repo#number (e.g., https://github.com/owner/repo/pull/123)
   -a, --aspects <list>    Comma-separated aspects: security,performance,quality,bugs
                           (default: security,performance,quality,bugs)
   -l, --lang <lang>       Output language: zh, en (default: zh)
@@ -92,6 +96,7 @@ Configuration:
 Examples:
   codereview pr                                    # Review PR against main
   codereview pr --base develop                     # Review PR against develop
+  codereview pr --url https://github.com/owner/repo/pull/123  # Review external PR
   codereview pr --comment                          # Review and post to GitHub PR
   codereview files src/auth.ts src/api.ts          # Review specific files
   codereview dir src/ --aspects security,bugs      # Security and bug review only
@@ -145,8 +150,19 @@ switch (command) {
       process.exit(1);
     }
 
-    // Get current PR info
-    const pr = getCurrentPR();
+    // Get PR info from URL or current branch
+    let pr: ReturnType<typeof getCurrentPR> = null;
+    if (values.url) {
+      pr = getPRFromUrl(values.url);
+      if (!pr) {
+        console.error(`Error: Failed to fetch PR from URL: ${values.url}`);
+        console.error("Make sure the URL is valid and you have access to the repository.");
+        process.exit(1);
+      }
+    } else {
+      pr = getCurrentPR();
+    }
+
     if (pr) {
       prNumber = pr.number;
       prTitle = pr.title;

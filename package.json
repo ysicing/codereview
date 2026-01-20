@@ -1,6 +1,6 @@
 {
   "name": "@ysicing/codereview",
-  "version": "1.1.7",
+  "version": "1.1.9",
   "description": "Multi-agent code review system powered by Claude Agent SDK",
   "type": "module",
   "main": "dist/index.js",
