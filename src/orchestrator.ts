@@ -70,13 +70,14 @@ export interface ReviewOptions {
   repoInfo?: { owner: string; repo: string };
   fullSha?: string;
   defaultSonnetModel?: boolean;
+  unified?: boolean;
 }
 
 export async function runReview(
   request: ReviewRequest,
   options: ReviewOptions = {}
 ): Promise<ReviewResult> {
-  const { cwd, lang = "zh", verbose = false, defaultSonnetModel = false } = options;
+  const { cwd, lang = "zh", verbose = false, defaultSonnetModel = false, unified = false } = options;
   const startTime = Date.now();
   const aspects = request.aspects ?? ["security", "performance", "quality", "bugs"];
   const workingDir = cwd ?? process.cwd();
@@ -100,20 +101,30 @@ export async function runReview(
   // Filter agents based on requested aspects
   const activeAgents: Record<string, AgentDefinition> = {};
 
-  for (const aspect of aspects) {
-    const agentName = agentMap[aspect];
-    if (agentName && subAgents[agentName]) {
-      activeAgents[agentName] = subAgents[agentName];
+  if (unified) {
+    // Unified mode: single agent covers all aspects
+    activeAgents["unified-reviewer"] = subAgents["unified-reviewer"];
+    // Add CLAUDE.md reviewer if needed (still separate for compliance checking)
+    if (request.claudeMdFiles && request.claudeMdFiles.length > 0) {
+      activeAgents["claudemd-reviewer"] = subAgents["claudemd-reviewer"];
     }
-  }
+  } else {
+    // Multi-agent mode: separate agents for each aspect
+    for (const aspect of aspects) {
+      const agentName = agentMap[aspect];
+      if (agentName && subAgents[agentName]) {
+        activeAgents[agentName] = subAgents[agentName];
+      }
+    }
 
-  // Add CLAUDE.md reviewer if CLAUDE.md files are present
-  if (request.claudeMdFiles && request.claudeMdFiles.length > 0) {
-    activeAgents["claudemd-reviewer"] = subAgents["claudemd-reviewer"];
-  }
+    // Add CLAUDE.md reviewer if CLAUDE.md files are present
+    if (request.claudeMdFiles && request.claudeMdFiles.length > 0) {
+      activeAgents["claudemd-reviewer"] = subAgents["claudemd-reviewer"];
+    }
 
-  // Always include validator
-  activeAgents["issue-validator"] = subAgents["issue-validator"];
+    // Always include validator in multi-agent mode
+    activeAgents["issue-validator"] = subAgents["issue-validator"];
+  }
 
   // Override models to sonnet if defaultSonnetModel is enabled
   if (defaultSonnetModel) {
@@ -167,19 +178,41 @@ export async function runReview(
   };
   const filterInstructions = buildFilterInstructions(fileFilter);
 
-  // Build list of agents to launch
-  const agentsToLaunch = aspects.map(a => `- ${agentMap[a]}`);
-  if (request.claudeMdFiles && request.claudeMdFiles.length > 0) {
-    agentsToLaunch.push("- claudemd-reviewer (CLAUDE.md compliance)");
-  }
+  // Build prompt based on mode
+  let prompt: string;
 
-  // Validation instructions
-  const validationInstructions = `After all agents complete:
+  if (unified) {
+    // Unified mode: single comprehensive reviewer
+    const agentsToLaunch = ["- unified-reviewer (comprehensive code review)"];
+    if (request.claudeMdFiles && request.claudeMdFiles.length > 0) {
+      agentsToLaunch.push("- claudemd-reviewer (CLAUDE.md compliance)");
+    }
+
+    prompt = `${reviewTarget}
+${prContext}
+
+${filterInstructions}
+
+${langPrompt}
+
+Launch the following sub-agent(s):
+${agentsToLaunch.join("\n")}
+
+The unified-reviewer will check for security vulnerabilities, performance issues, code quality problems, and logic bugs in a single pass.
+Only include HIGH SIGNAL issues with confidence >= 80. Return results in JSON format.`;
+  } else {
+    // Multi-agent mode: separate agents for each aspect
+    const agentsToLaunch = aspects.map(a => `- ${agentMap[a]}`);
+    if (request.claudeMdFiles && request.claudeMdFiles.length > 0) {
+      agentsToLaunch.push("- claudemd-reviewer (CLAUDE.md compliance)");
+    }
+
+    const validationInstructions = `After all agents complete:
 1. For each issue found, validate it using the issue-validator agent
 2. Filter out any issues that fail validation
 3. Aggregate validated results into JSON format`;
 
-  const prompt = `${reviewTarget}
+    prompt = `${reviewTarget}
 ${prContext}
 
 ${filterInstructions}
@@ -192,6 +225,7 @@ ${agentsToLaunch.join("\n")}
 ${validationInstructions}
 
 Remember: Only include HIGH SIGNAL issues that are definitely real problems.`;
+  }
 
   let resultText = "";
   let tokenUsage: TokenUsage | undefined;

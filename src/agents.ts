@@ -59,6 +59,11 @@ const agentMeta: Record<string, AgentMeta> = {
     tools: ["Read", "Glob", "Grep"],
     model: "opus",
   },
+  "unified-reviewer": {
+    description: "Comprehensive code reviewer covering security, performance, quality, and bugs in a single pass.",
+    tools: ["Read", "Glob", "Grep", "Bash"],
+    model: "opus",
+  },
 };
 
 /**
